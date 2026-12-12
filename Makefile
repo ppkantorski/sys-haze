@@ -4,7 +4,7 @@
 #   make / make nx      the Switch 1 sysmodule (sys-haze.nsp, from sys-haze.json), laid out
 #                       in out/ as it goes on the SD card
 #   make ounce          the Switch 2 kaiHEN plugin (sys-haze.nso, libounce), laid out in out/
-#   make dist           out/ zipped as sys-haze.zip (make nx dist, make ounce dist)
+#   make dist           out/ zipped as sys-haze-nx.zip (make ounce dist: sys-haze-ounce.zip)
 #   make sdout          the same as make dist
 #   make clean          both consoles (make nx clean / make ounce clean: just that one)
 #
@@ -240,6 +240,7 @@ endif
 .PHONY: $(BUILD) clean all dist sdout nx ounce
 
 OUT_TID := out/atmosphere/contents/0000000000000123
+DIST_ZIP := $(TARGET)-$(if $(filter 1,$(SWITCH2)),ounce,nx).zip
 
 #---------------------------------------------------------------------------------
 all: $(ROMFS_TARGETS) | $(BUILD)
@@ -265,10 +266,10 @@ nx ounce: $(if $(filter-out nx ounce,$(MAKECMDGOALS)),,all)
 #---------------------------------------------------------------------------------
 dist: all
 	@echo making dist ...
-	@rm -f $(TARGET).zip
-	@cd out; zip -r -q -X ../$(TARGET).zip ./* -x "*.DS_Store" -x "__MACOSX" -x "._*"; cd ../
-	@echo "built ... $(TARGET).zip"
-	@unzip -l $(TARGET).zip
+	@rm -f $(DIST_ZIP)
+	@cd out; zip -r -q -X ../$(DIST_ZIP) ./* -x "*.DS_Store" -x "__MACOSX" -x "._*"; cd ../
+	@echo "built ... $(DIST_ZIP)"
+	@unzip -l $(DIST_ZIP)
 
 sdout: dist
 
@@ -322,7 +323,11 @@ else
 	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).elf
 endif
 	@rm -rf out/
-	@rm -f $(TARGET).zip
+ifeq ($(filter nx ounce,$(MAKECMDGOALS)),)
+	@rm -f $(TARGET)-nx.zip $(TARGET)-ounce.zip
+else
+	@rm -f $(DIST_ZIP)
+endif
 
 #---------------------------------------------------------------------------------
 else

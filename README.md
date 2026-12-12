@@ -32,7 +32,8 @@ It is based on [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/tr
 
 ### Switch 1
 
-1. Download the latest `sys-haze.zip` from [Releases](https://github.com/ppkantorski/sys-haze/releases/latest) and extract it to the root of your SD card.
+1. Download the latest `sys-haze-nx.zip` from [Releases](https://github.com/ppkantorski/sys-haze/releases/latest) and extract it to the root of your SD card.
+    - It already has the right folder layout (`atmosphere/contents/0000000000000123/`).
 2. Reboot your Switch. sys-haze starts with Atmosphère.
 3. Plug in the USB cable. The SD card shows up on the PC.
 
@@ -40,7 +41,9 @@ It is based on [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/tr
 
 ### Switch 2 (kaiHEN)
 
-1. Copy `sys-haze.nso` to `sdmc:/kaihen/plugins/`.
+1. Download the latest `sys-haze-ounce.zip` from [Releases](https://github.com/ppkantorski/sys-haze/releases/latest) and extract it to the root of your SD card.
+    - It already has the right folder layout (`kaihen/plugins/sys-haze.nso`).
+    - Or copy just the plugin: put `sys-haze.nso` in `sdmc:/kaihen/plugins/`.
     - If you had the older `sysHaze.nso` there, delete it, or kaiHEN starts both.
 2. Restart. kaiHEN starts it at boot, after HEN. `sdmc:/kaihen/plugin-status.txt` says whether it is running.
 3. Plug in the USB cable. The storage shows up as "Nintendo Switch 2".
@@ -128,10 +131,11 @@ For Switch 2, the plugin needs `pluginServiceAcceptExit` from libkaihen. When `.
 To make a zip that can be extracted straight to an SD card:
 
 ```sh
-make dist          # or make ounce dist
+make nx sdout      # sys-haze-nx.zip (Switch 1)
+make ounce sdout   # sys-haze-ounce.zip (Switch 2)
 ```
 
-This creates `sys-haze.zip` from the contents of `out/`. `make sdout` does the same.
+This zips the contents of `out/`. `make dist` does the same, and a plain `make sdout` makes `sys-haze-nx.zip`.
 
 ---
 
