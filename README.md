@@ -1,51 +1,63 @@
-# sys-haze
+# ☆ sys-haze (HOS 16.0.0+)
 
-Haze homebrew edited to run as sysmodule. Just plug USB and it's connected as MTP.
+[![platform](https://img.shields.io/badge/platform-Switch-898c8c?logo=C++.svg)](https://gbatemp.net/forums/nintendo-switch.283/?prefix_id=44)
+[![language](https://img.shields.io/badge/language-C++-ba1632?logo=C++.svg)](https://github.com/topics/cpp)
+[![GPLv2 License](https://img.shields.io/badge/license-GPLv2-189c11.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
+[![Latest Version](https://img.shields.io/github/v/release/ppkantorski/sys-haze?label=latest&color=blue)](https://github.com/ppkantorski/sys-haze/releases/latest)
+[![GitHub Downloads](https://img.shields.io/github/downloads/ppkantorski/sys-haze/total?color=6f42c1)](https://github.com/ppkantorski/sys-haze/releases)
+[![GitHub issues](https://img.shields.io/github/issues/ppkantorski/sys-haze?color=222222)](https://github.com/ppkantorski/sys-haze/issues)
+[![GitHub stars](https://img.shields.io/github/stars/ppkantorski/sys-haze)](https://github.com/ppkantorski/sys-haze/stargazers)
 
-## Switch 2 (kaiHEN)
+**sys-haze** is an MTP responder that runs in the background on the Nintendo Switch and Switch 2. Plug the console into a PC over USB and its SD card shows up as a media device, with no app to open first.
 
-On Switch 2, sys-haze is a kaiHEN plugin. Copy `sys-haze.nso` to `sdmc:/kaihen/plugins/`
-and restart. kaiHEN starts it at boot, after HEN. `sdmc:/kaihen/plugin-status.txt` says whether it
-is running. Stop and Restart (ovl-sysmodules, Ultrahand) close the MTP session first. The
-storage shows up as "Nintendo Switch 2".
+It is based on [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/troposphere/haze), Atmosphère's MTP homebrew, by way of [sysHaze](https://github.com/masagrator/sysHaze), which turned it into a sysmodule. On Switch 2 it runs as a kaiHEN plugin.
 
-## Building
+---
 
-`make nx` needs devkitPro's libnx; `make ounce` needs the Switch 2 devkit (ounce-devkit: libounce and libkaihen).
+## Features
 
-```sh
-make nx          # the Switch 1 sysmodule (sys-haze.nsp); plain make does the same
-make ounce       # the Switch 2 kaiHEN plugin (sys-haze.nso)
-make nx dist     # out/ zipped as sys-haze.zip (make sdout does the same)
-make clean       # both consoles (make nx clean / make ounce clean: just that one)
-```
+- **Always connected:** starts at boot, so the SD card is there whenever the USB cable is plugged in.
+- **Faster copies to the console:** USB keeps receiving while the SD card writes, so a transfer doesn't stall every time the card pauses. On Switch 2 it borrows up to 16 MB for the transfer and gives it back when the copy ends.
+- **Files over 4 GB:** large files are stored as FAT concatenation files, so they copy in one piece.
+- **File dates:** created and modified dates show up in the PC's file browser.
+- **Custom partitions:** up to 8 SD card folders can be shown as their own storage (see [Custom Partitions](#custom-partitions)).
+- **Fresh folder listings:** changes on the SD card show up on the PC without reconnecting.
+- **Plays nicely with other USB homebrew:** the MTP session stops on its own when another app needs USB.
+- **On and off:** can be turned on and off from [ovl-sysmodules](https://github.com/ppkantorski/ovl-sysmodules) in [Ultrahand](https://github.com/ppkantorski/Ultrahand-Overlay). Stop and Restart close the MTP session first.
+- **Small footprint:** about 3.8 MB on Switch 1. On Switch 2 it sits at a 2 MB heap while idle.
 
-The Makefile uses all available CPU cores. Each build lays its files out in `out/` as they go on the
-SD card: `out/atmosphere/contents/0000000000000123/` (Switch 1) or `out/kaihen/plugins/` (Switch 2).
-Build one console at a time: both write the same file names.
+---
 
-The plugin needs `pluginServiceAcceptExit` from libkaihen. When `../kaihen-semver-sean`
-has been built (`make` there), its libkaihen is used; otherwise the devkit's
-(`KAIHEN_LIB=` names another).
+## Installation
 
-`lib/Atmosphere-libs/libvapours/include` holds the Atmosphere-libs headers that Haze uses
-(a copy, in place of the git submodule).
+### Switch 1
 
-Original homebrew source code:<br>
-https://github.com/Atmosphere-NX/Atmosphere/tree/master/troposphere/haze
+1. Download the latest `sys-haze.zip` from [Releases](https://github.com/ppkantorski/sys-haze/releases/latest) and extract it to the root of your SD card.
+2. Reboot your Switch. sys-haze starts with Atmosphère.
+3. Plug in the USB cable. The SD card shows up on the PC.
 
-Requires about 3.8MB of RAM on Switch 1 (the extra 1.5MB lets USB keep receiving while the SD card writes). It doesn't conflict with other homebrew using USB, it will stop MTP session automatically. 
+> **Note:** sys-haze requires [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere).
 
-You can turn it off and on with Sysmodules overlay.<br>
-https://github.com/ppkantorski/ovl-sysmodules/releases
+### Switch 2 (kaiHEN)
 
-If you want to add custom paths as partitions, create `config.ini` in `sdmc:/config/sys-haze/` (the older `sdmc:/config/sysHaze/` still works) and write there
+1. Copy `sys-haze.nso` to `sdmc:/kaihen/plugins/`.
+    - If you had the older `sysHaze.nso` there, delete it, or kaiHEN starts both.
+2. Restart. kaiHEN starts it at boot, after HEN. `sdmc:/kaihen/plugin-status.txt` says whether it is running.
+3. Plug in the USB cable. The storage shows up as "Nintendo Switch 2".
+
+---
+
+## Custom Partitions
+
+To show folders as their own storage, create `sdmc:/config/sys-haze/config.ini`:
+
 ```ini
 [Name]
 Path=FolderPath
 ```
 
-f.e.
+For example:
+
 ```ini
 [FPSLocker]
 Path=SaltySD/plugins/FPSLocker/patches
@@ -54,8 +66,98 @@ Path=SaltySD/plugins/FPSLocker/patches
 Path=atmosphere/contents
 ```
 
-Max 8 entries is allowed.
+- Up to 8 entries are loaded.
+- The file is read again on every new connection, so a change applies the next time the PC connects.
+- The older `sdmc:/config/sysHaze/config.ini` is still read if the new one isn't there.
 
-# Other
+---
 
-Used Claude to fix an issue with clients caching constantly folders that were visited in current session
+## File Layout
+
+```
+sdmc:/
+├── atmosphere/
+│   └── contents/
+│       └── 0000000000000123/       ← sys-haze sysmodule (Switch 1)
+│           ├── exefs.nsp           ← sysmodule binary
+│           ├── toolbox.json        ← sysmodule info
+│           └── flags/
+│               └── boot2.flag      ← starts it at boot
+├── kaihen/
+│   └── plugins/
+│       └── sys-haze.nso            ← sys-haze plugin (Switch 2)
+└── config/
+    └── sys-haze/
+        └── config.ini              ← optional: custom partitions
+```
+
+---
+
+## Building from Source
+
+### Prerequisites
+
+- [devkitPro](https://devkitpro.org) with `devkitA64` and `libnx` (Switch 1)
+- The Switch 2 devkit, with `libounce` and `libkaihen` (Switch 2)
+
+### 1. Clone
+
+```sh
+git clone https://github.com/ppkantorski/sys-haze.git
+cd sys-haze
+```
+
+The Atmosphere-libs headers that Haze uses are included in `lib/Atmosphere-libs/libvapours/include`, so there is no submodule to fetch.
+
+### 2. Build
+
+```sh
+export DEVKITPRO=/opt/devkitpro
+make          # Switch 1 (same as make nx)
+make ounce    # Switch 2
+```
+
+The Makefile uses all available CPU cores. The output is `sys-haze.nsp` (Switch 1) or `sys-haze.nso` (Switch 2), placed in `out/` with the SD card folder layout. Build one console at a time, since both write the same file names.
+
+`make clean` cleans both. `make nx clean` or `make ounce clean` cleans just that one.
+
+For Switch 2, the plugin needs `pluginServiceAcceptExit` from libkaihen. When `../kaihen-semver-sean` has been built (`make` there), its libkaihen is used. Otherwise the devkit's is used (`KAIHEN_LIB=` points to another).
+
+### 3. Distribute (optional)
+
+To make a zip that can be extracted straight to an SD card:
+
+```sh
+make dist          # or make ounce dist
+```
+
+This creates `sys-haze.zip` from the contents of `out/`. `make sdout` does the same.
+
+---
+
+## Credits
+
+- **[Atmosphère-NX](https://github.com/Atmosphere-NX)**:
+    - [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/troposphere/haze) (the MTP responder)
+- **[masagrator](https://github.com/masagrator)**:
+    - [sysHaze](https://github.com/masagrator/sysHaze) (Haze as a sysmodule, custom partitions)
+- **[ppkantorski](https://github.com/ppkantorski)**:
+    - sys-haze (Switch 2 port, faster transfers, files over 4 GB, file dates)
+
+---
+
+## Contributing
+
+Contributions are welcome. Open an [issue](https://github.com/ppkantorski/sys-haze/issues/new) or send a [pull request](https://github.com/ppkantorski/sys-haze/compare).
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X8X3VR194) [![sponsor](https://github.com/ppkantorski/ppkantorski/raw/refs/heads/main/.pics/sponsor-icon.png)](https://github.com/sponsors/ppkantorski)
+
+---
+
+## License
+
+Licensed under [GPLv2](LICENSE).
+
+Copyright © Atmosphère-NX
+
+Copyright © 2026 ppkantorski
