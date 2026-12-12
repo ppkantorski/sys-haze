@@ -160,4 +160,6 @@ Licensed under [GPLv2](LICENSE).
 
 Copyright © Atmosphère-NX
 
+Copyright © 2026 masagrator
+
 Copyright © 2026 ppkantorski
