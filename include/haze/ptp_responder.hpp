@@ -78,6 +78,10 @@ namespace haze {
             const CustomPartition *FindCustomPartitionById(u32 storage_id) const;
             u32 GetStorageForObject(u32 object_id);
             u32 GetReportedParentId(const PtpObject *obj) const;
+
+            /* PTP date strings (YYYYMMDDThhmmss) for an object; empty for storage roots or when
+             * the file system has no time for it. Each buffer holds at least DateStringSize. */
+            void GetObjectDates(u32 object_id, const PtpObject *obj, char *out_created, char *out_modified);
         public:
             /* UsbIdleHandler. */
             s64 GetIdleTimeoutNs() override;

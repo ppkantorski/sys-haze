@@ -35,7 +35,11 @@ namespace haze {
     constexpr auto MtpVendorExtensionDesc  = "microsoft.com: 1.0;";
     constexpr u16 MtpFunctionalModeDefault = 0;
     constexpr auto MtpDeviceManufacturer   = "Nintendo";
+#if defined(__SWITCH2__)
+    constexpr auto MtpDeviceModel          = "Nintendo Switch 2";
+#else
     constexpr auto MtpDeviceModel          = "Nintendo Switch";
+#endif
 
     enum StorageId : u32 {
         /* SD Card storage ID — the lowest value ensures it always sorts first in
@@ -98,7 +102,12 @@ namespace haze {
         PtpObjectPropertyCode_ObjectFileName,
         PtpObjectPropertyCode_ParentObject,
         PtpObjectPropertyCode_PersistentUniqueObjectIdentifier,
+        PtpObjectPropertyCode_DateCreated,
+        PtpObjectPropertyCode_DateModified,
     };
+
+    /* "YYYYMMDDThhmmss" and its terminator. */
+    constexpr size_t DateStringSize = 16;
 
     constexpr bool IsSupportedObjectPropertyCode(PtpObjectPropertyCode c) {
         for (size_t i = 0; i < util::size(SupportedObjectProperties); i++) {

@@ -79,6 +79,10 @@ namespace haze {
                 R_RETURN(this->ForwardResult(fsFsOpenFile, m_filesystem, path, mode, out_file));
             }
 
+            Result GetFileTimeStamp(const char *path, FsTimeStampRaw *out) {
+                R_RETURN(this->ForwardResult(fsFsGetFileTimeStampRaw, m_filesystem, path, out));
+            }
+
             Result GetFileSize(FsFile *file, s64 *out_size) {
                 R_RETURN(this->ForwardResult(fsFileGetSize, file, out_size));
             }

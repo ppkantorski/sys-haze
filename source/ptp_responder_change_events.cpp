@@ -82,7 +82,9 @@ namespace haze {
 
     void PtpResponder::OnInterruptTransferComplete() {
         u32 transferred;
-        m_usb_server.GetInterruptResult(m_event_urb_id, std::addressof(transferred));
+        /* Only reaps the finished transfer: an event the host missed is not sent again, so the
+         * result has no use here. */
+        static_cast<void>(m_usb_server.GetInterruptResult(m_event_urb_id, std::addressof(transferred)));
         m_event_in_flight = false;
 
         this->SendNextEvent();

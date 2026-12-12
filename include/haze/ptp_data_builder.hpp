@@ -87,8 +87,11 @@ namespace haze {
                 R_RETURN(this->AddBuffer(bytes, sizeof(T)));
             }
 
-            Result AddDataHeader(PtpUsbBulkContainer &request, u32 data_size) {
-                R_TRY(this->Add<u32>(PtpUsbBulkHeaderLength + data_size));
+            Result AddDataHeader(PtpUsbBulkContainer &request, u64 data_size) {
+                /* 4 GiB or more (a concatenation file): 0xFFFFFFFF, as MTP has it; the host
+                 * reads until the short packet that ends the transfer. */
+                const u64 length = PtpUsbBulkHeaderLength + data_size;
+                R_TRY(this->Add<u32>(length > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(length)));
                 R_TRY(this->Add<u16>(PtpUsbBulkContainerType_Data));
                 R_TRY(this->Add<u16>(request.code));
                 R_TRY(this->Add<u32>(request.trans_id));

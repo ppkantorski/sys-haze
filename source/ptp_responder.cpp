@@ -47,7 +47,8 @@ namespace haze {
     /* -----------------------------------------------------------------------
      * INI config loader.
      *
-     * Reads sdmc:/config/sysHaze/config.ini and populates m_custom_partitions.
+     * Reads sdmc:/config/sys-haze/config.ini (or the older sdmc:/config/sysHaze/config.ini)
+     * and populates m_custom_partitions.
      *
      * Expected format:
      *   [Partition Label]
@@ -60,7 +61,10 @@ namespace haze {
     void PtpResponder::LoadCustomPartitions() {
         m_custom_partition_count = 0;
 
-        FILE *f = fopen("sdmc:/config/sysHaze/config.ini", "r");
+        FILE *f = fopen("sdmc:/config/sys-haze/config.ini", "r");
+        if (f == nullptr) {
+            f = fopen("sdmc:/config/sysHaze/config.ini", "r");   /* (before the rename) */
+        }
         if (f == nullptr) {
             return;
         }

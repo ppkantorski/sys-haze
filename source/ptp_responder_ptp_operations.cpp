@@ -16,9 +16,62 @@
 #include <haze.hpp>
 #include <haze/ptp_data_builder.hpp>
 #include <haze/ptp_data_parser.hpp>
+#include <haze/overlapped_file_writer.hpp>
 #include <haze/ptp_responder_types.hpp>
+#include <time.h>
 
 namespace haze {
+
+    void PtpResponder::GetObjectDates(u32 object_id, const PtpObject *obj, char *out_created, char *out_modified) {
+        out_created[0]  = '\0';
+        out_modified[0] = '\0';
+
+        if (obj == nullptr || this->IsStorageRoot(object_id)) {
+            return;
+        }
+
+        FsTimeStampRaw ts = {};
+        if (R_FAILED(m_fs.GetFileTimeStamp(obj->GetName(), std::addressof(ts))) || !ts.is_valid) {
+            return;
+        }
+
+        /* The SD card keeps local wall-clock time, which fs hands back as if it were UTC, so it is
+         * written out as is: a PTP date with no zone is the host's local time. */
+        const auto Format = [] (u64 posix, char *out) {
+            if (posix == 0) {
+                return;
+            }
+            const time_t t = static_cast<time_t>(posix);
+            struct tm tm;
+            if (gmtime_r(std::addressof(t), std::addressof(tm)) == nullptr) {
+                return;
+            }
+            /* Written digit by digit: every field has a fixed width, so the string is always 15 characters. */
+            const auto Put = [] (char *p, u32 value, int width) {
+                for (int i = width - 1; i >= 0; i--) {
+                    p[i] = static_cast<char>('0' + value % 10);
+                    value /= 10;
+                }
+            };
+            Put(out + 0,  static_cast<u32>(tm.tm_year + 1900), 4);
+            Put(out + 4,  static_cast<u32>(tm.tm_mon + 1), 2);
+            Put(out + 6,  static_cast<u32>(tm.tm_mday), 2);
+            out[8] = 'T';
+            Put(out + 9,  static_cast<u32>(tm.tm_hour), 2);
+            Put(out + 11, static_cast<u32>(tm.tm_min), 2);
+            Put(out + 13, static_cast<u32>(tm.tm_sec), 2);
+            out[15] = '\0';
+            static_assert(DateStringSize == 16);
+        };
+
+        Format(ts.created,  out_created);
+        Format(ts.modified, out_modified);
+
+        /* Some file systems keep no creation time: show the modified one instead of 1969. */
+        if (out_created[0] == '\0') {
+            std::memcpy(out_created, out_modified, DateStringSize);
+        }
+    }
 
     Result PtpResponder::GetDeviceInfo(PtpDataParser &dp) {
         PtpDataBuilder db(m_buffers->usb_bulk_write_buffer, std::addressof(m_usb_server));
@@ -54,7 +107,7 @@ namespace haze {
         this->ForceCloseSession();
 
         /* Re-read the INI config on every session open so that changes made to
-         * sdmc:/config/sysHaze/config.ini take effect the next time Windows
+         * sdmc:/config/sys-haze/config.ini take effect the next time Windows
          * reconnects, without needing to restart the sysmodule. */
         this->LoadCustomPartitions();
 
@@ -321,8 +374,12 @@ namespace haze {
             }
 
             object_info.filename               = std::strrchr(obj->GetName(), '/') + 1;
-            object_info.object_compressed_size = size;
+            object_info.object_compressed_size = size > 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<u32>(size);   /* (4 GiB+: the ObjectSize property has it) */
             object_info.parent_object          = this->GetReportedParentId(obj);
+
+            this->GetObjectDates(object_id, obj, m_buffers->capture_date_string_buffer, m_buffers->modification_date_string_buffer);
+            object_info.capture_date      = m_buffers->capture_date_string_buffer;
+            object_info.modification_date = m_buffers->modification_date_string_buffer;
 
             if (entry_type == FsDirEntryType_Dir) {
                 object_info.object_format    = PtpObjectFormatCode_Association;
@@ -484,7 +541,13 @@ namespace haze {
             R_TRY(m_fs.CreateDirectory(obj->GetName()));
             m_send_object_id = 0;
         } else {
-            R_TRY(m_fs.CreateFile(obj->GetName(), 0, 0));
+            /* A file of 4 GiB or more (MTP gives its size as 0xFFFFFFFF then): a concatenation
+             * file (FsCreateOption_BigFile), which fs keeps as a folder of parts with the
+             * archive bit set, so it can be larger than FAT32 allows. fs reads and writes it as
+             * one file, as the system does for its own large files. Smaller files stay plain
+             * files (a concatenation file is a folder to a PC reading the SD card). */
+            const bool big = info.object_compressed_size == 0xFFFFFFFFu;
+            R_TRY(m_fs.CreateFile(obj->GetName(), 0, big ? FsCreateOption_BigFile : 0));
             m_send_object_id = new_object_info.object_id;
         }
 
@@ -527,23 +590,33 @@ namespace haze {
             R_TRY(m_fs.SetFileSize(std::addressof(file), data_header.length - sizeof(PtpUsbBulkContainer)));
         }
 
-        /* Begin writing to the filesystem. */
-        while (true) {
-            /* Read as many bytes as we can. */
-            u32 bytes_received;
-            const Result read_res = dp.ReadBuffer(m_buffers->file_system_data_buffer, FsBufferSize, std::addressof(bytes_received));
+        /* Begin writing to the filesystem: USB receives into one slot while the card writes the last. */
+        {
+            const u64 expected = data_header.length > sizeof(PtpUsbBulkContainer) ? data_header.length - sizeof(PtpUsbBulkContainer) : 0;
+            OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, expected);
 
-            /* Write to the file. */
-            R_TRY(m_fs.WriteFile(std::addressof(file), offset, m_buffers->file_system_data_buffer, bytes_received, 0));
+            while (true) {
+                /* Read as many bytes as we can. */
+                u8 *buffer;
+                R_TRY(writer.AcquireBuffer(std::addressof(buffer)));
 
-            offset += bytes_received;
+                u32 bytes_received;
+                const Result read_res = dp.ReadBuffer(buffer, FsBufferSize, std::addressof(bytes_received));
 
-            /* If we received fewer bytes than the batch size, we're done. */
-            if (haze::ResultEndOfTransmission::Includes(read_res)) {
-                break;
+                /* Write to the file. */
+                R_TRY(writer.Submit(offset, bytes_received));
+
+                offset += bytes_received;
+
+                /* If we received fewer bytes than the batch size, we're done. */
+                if (haze::ResultEndOfTransmission::Includes(read_res)) {
+                    break;
+                }
+
+                R_TRY(read_res);
             }
 
-            R_TRY(read_res);
+            R_TRY(writer.Finish());
         }
 
         /* Truncate the file to the received size. */

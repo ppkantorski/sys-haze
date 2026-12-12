@@ -60,6 +60,7 @@ namespace haze {
                         R_TRY(db.Add(PtpPropertyGetSetFlag_Get));
                         R_TRY(db.Add<u128>(0));
                     }
+                    break;
                 case PtpObjectPropertyCode_ObjectSize:
                     {
                         R_TRY(db.Add(PtpDataTypeCode_U64));
@@ -86,6 +87,14 @@ namespace haze {
                     {
                         R_TRY(db.Add(PtpDataTypeCode_String));
                         R_TRY(db.Add(PtpPropertyGetSetFlag_GetSet));
+                        R_TRY(db.AddString(""));
+                    }
+                    break;
+                case PtpObjectPropertyCode_DateCreated:
+                case PtpObjectPropertyCode_DateModified:
+                    {
+                        R_TRY(db.Add(PtpDataTypeCode_String));
+                        R_TRY(db.Add(PtpPropertyGetSetFlag_Get));
                         R_TRY(db.AddString(""));
                     }
                     break;
@@ -192,6 +201,15 @@ namespace haze {
                         }
                     }
                     break;
+                case PtpObjectPropertyCode_DateCreated:
+                case PtpObjectPropertyCode_DateModified:
+                    {
+                        char *created  = m_buffers->capture_date_string_buffer;
+                        char *modified = m_buffers->modification_date_string_buffer;
+                        this->GetObjectDates(object_id, obj, created, modified);
+                        R_TRY(db.AddString(property_code == PtpObjectPropertyCode_DateCreated ? created : modified));
+                    }
+                    break;
                 HAZE_UNREACHABLE_DEFAULT_CASE();
             }
 
@@ -279,6 +297,8 @@ namespace haze {
             /* Report the number of elements. */
             R_TRY(db.Add(num_output_elements));
 
+            bool dates_loaded = false;
+
             for (const auto obj_property : SupportedObjectProperties) {
                 if (!ShouldIncludeProperty(obj_property)) {
                     continue;
@@ -337,6 +357,21 @@ namespace haze {
                             } else {
                                 R_TRY(db.AddString(std::strrchr(obj->GetName(), '/') + 1));
                             }
+                        }
+                        break;
+                    case PtpObjectPropertyCode_DateCreated:
+                    case PtpObjectPropertyCode_DateModified:
+                        {
+                            char *created  = m_buffers->capture_date_string_buffer;
+                            char *modified = m_buffers->modification_date_string_buffer;
+
+                            /* Both dates come from one file system call; ask once per object. */
+                            if (!dates_loaded) {
+                                this->GetObjectDates(object_id, obj, created, modified);
+                                dates_loaded = true;
+                            }
+                            R_TRY(db.Add(PtpDataTypeCode_String));
+                            R_TRY(db.AddString(obj_property == PtpObjectPropertyCode_DateCreated ? created : modified));
                         }
                         break;
                     HAZE_UNREACHABLE_DEFAULT_CASE();

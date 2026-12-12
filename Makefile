@@ -1,4 +1,23 @@
 #---------------------------------------------------------------------------------
+# sys-haze: Haze, Atmosphere's MTP responder, as a background module.
+#
+#   make / make nx      the Switch 1 sysmodule (sys-haze.nsp, from sys-haze.json), laid out
+#                       in out/ as it goes on the SD card
+#   make ounce          the Switch 2 kaiHEN plugin (sys-haze.nso, libounce), laid out in out/
+#   make dist           out/ zipped as sys-haze.zip (make nx dist, make ounce dist)
+#   make sdout          the same as make dist
+#   make clean          both consoles (make nx clean / make ounce clean: just that one)
+#
+# Install: copy the contents of out/ to the SD card:
+#   Switch 1: out/atmosphere/contents/0000000000000123/exefs.nsp, toolbox.json,
+#             flags/boot2.flag
+#   Switch 2: out/kaihen/plugins/sys-haze.nso   (kaiHEN starts it at boot, after HEN;
+#             no NPDM: kaiHEN packages it with the migration module's policy)
+#
+# nx / ounce also pick the console for dist, sdout and clean (a plain make clean cleans both). The two build in their
+# own folders (build, build_switch2) but write the same file names, so build one console
+# at a time. SWITCH2=0 / SWITCH2=1 still pick one as well.
+#---------------------------------------------------------------------------------
 .SUFFIXES:
 #---------------------------------------------------------------------------------
 
@@ -7,7 +26,26 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
+
+ifneq ($(filter nx,$(MAKECMDGOALS)),)
+ifneq ($(filter ounce,$(MAKECMDGOALS)),)
+$(error make nx or make ounce, not both: they build to the same file names)
+endif
+SWITCH2 := 0
+else ifneq ($(filter ounce,$(MAKECMDGOALS)),)
+SWITCH2 := 1
+endif
+SWITCH2 ?= 0
+export SWITCH2
+ifeq ($(SWITCH2),1)
+include $(DEVKITPRO)/libounce/switch2_rules
+else
 include $(DEVKITPRO)/libnx/switch_rules
+endif
+
+# The version: in toolbox.json (Switch 1), and in the plugin's module header (Switch 2:
+# ovl-sysmodules shows it; main.cpp)
+VERSION := $(shell sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' $(TOPDIR)/toolbox.json)
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -37,8 +75,12 @@ include $(DEVKITPRO)/libnx/switch_rules
 #   of a homebrew executable (.nro). This is intended to be used for sysmodules.
 #   NACP building is skipped as well.
 #---------------------------------------------------------------------------------
-TARGET		:=	$(notdir $(CURDIR))
+TARGET		:=	sys-haze
+ifeq ($(SWITCH2),1)
+BUILD		:=	build_switch2
+else
 BUILD		:=	build
+endif
 SOURCES		:=	source
 DATA		:=	data
 INCLUDES	:=	include lib/Atmosphere-libs/libvapours/include
@@ -46,19 +88,37 @@ INCLUDES	:=	include lib/Atmosphere-libs/libvapours/include
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
+ifeq ($(SWITCH2),1)
+ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
+else
 ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+endif
 
 CFLAGS	:=	-Wall -O2 -ffunction-sections -fdata-sections \
 			$(ARCH) $(DEFINES)
 
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DHAZE_VERSION="\"$(VERSION)\""
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++23
 
 ASFLAGS	:=	-g $(ARCH)
+ifeq ($(SWITCH2),1)
+LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
+# The plugin runtime, and libounce without mimalloc (see <kaihen/plugin.h>). It needs
+# pluginServiceAcceptExit (HEN protocol 14): taken from the kaiHEN tree beside this folder
+# once it is built (make in kaihen-semver-sean), else from the devkit.
+KAIHEN_LIB ?= $(abspath $(TOPDIR)/../kaihen-semver-sean/libkaihen)
+ifneq ($(wildcard $(KAIHEN_LIB)/build/libkaihen_plugin.a),)
+CFLAGS	:=	-I$(KAIHEN_LIB)/include $(CFLAGS)
+CXXFLAGS	:=	-I$(KAIHEN_LIB)/include $(CXXFLAGS)
+LDFLAGS	+=	-L$(KAIHEN_LIB)/build
+endif
+LIBS	:= -lkaihen_plugin -lounce_core -lm
+else
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
 LIBS	:= -lnx -lm
+endif
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -66,6 +126,17 @@ LIBS	:= -lnx -lm
 #---------------------------------------------------------------------------------
 LIBDIRS	:= $(PORTLIBS) $(LIBNX)
 
+
+#---------------------------------------------------------------------------------
+# Parallel build support
+#---------------------------------------------------------------------------------
+# (all cores unless -j was given; set once, at the top level, so the build folder's make
+# shares its jobs)
+ifeq ($(MAKELEVEL),0)
+ifeq (,$(filter -j -j%,$(MAKEFLAGS)))
+MAKEFLAGS += -j$(shell nproc 2>/dev/null || echo 4)
+endif
+endif
 
 #---------------------------------------------------------------------------------
 # no real need to edit anything past this point unless you need to add additional
@@ -113,7 +184,9 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-ifeq ($(strip $(CONFIG_JSON)),)
+ifeq ($(SWITCH2),1)
+	# (a plugin: no NPDM, no exefs.nsp)
+else ifeq ($(strip $(CONFIG_JSON)),)
 	jsons := $(wildcard *.json)
 	ifneq (,$(findstring $(TARGET).json,$(jsons)))
 		export APP_JSON := $(TOPDIR)/$(TARGET).json
@@ -164,10 +237,40 @@ ifneq ($(strip $(ROMFS)),)
 	export NROFLAGS += --romfsdir=$(CURDIR)/$(ROMFS)
 endif
 
-.PHONY: $(BUILD) clean all
+.PHONY: $(BUILD) clean all dist sdout nx ounce
+
+OUT_TID := out/atmosphere/contents/0000000000000123
 
 #---------------------------------------------------------------------------------
 all: $(ROMFS_TARGETS) | $(BUILD)
+	@rm -rf out/
+ifeq ($(SWITCH2),1)
+	@mkdir -p out/kaihen/plugins
+	@cp $(CURDIR)/$(TARGET).nso out/kaihen/plugins/$(TARGET).nso
+else
+	@mkdir -p $(OUT_TID)/flags
+	@touch $(OUT_TID)/flags/boot2.flag
+	@cp $(CURDIR)/toolbox.json $(OUT_TID)/toolbox.json
+	@cp $(CURDIR)/$(TARGET).nsp $(OUT_TID)/exefs.nsp
+endif
+	@echo "built ... out/ ($(if $(filter 1,$(SWITCH2)),Switch 2,Switch 1))"
+
+#---------------------------------------------------------------------------------
+# nx / ounce: build for that console; next to dist, sdout or clean they only pick the
+# console (SWITCH2, set above), so make nx clean cleans without building first.
+#---------------------------------------------------------------------------------
+nx ounce: $(if $(filter-out nx ounce,$(MAKECMDGOALS)),,all)
+	@:
+
+#---------------------------------------------------------------------------------
+dist: all
+	@echo making dist ...
+	@rm -f $(TARGET).zip
+	@cd out; zip -r -q -X ../$(TARGET).zip ./* -x "*.DS_Store" -x "__MACOSX" -x "._*"; cd ../
+	@echo "built ... $(TARGET).zip"
+	@unzip -l $(TARGET).zip
+
+sdout: dist
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
@@ -209,12 +312,17 @@ endif
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-ifeq ($(strip $(APP_JSON)),)
+ifeq ($(filter nx ounce,$(MAKECMDGOALS)),)
+	@rm -fr build build_switch2 $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).nro $(TARGET).nacp $(TARGET).elf
+else ifeq ($(SWITCH2),1)
+	@rm -fr $(BUILD) $(TARGET).nso $(TARGET).elf
+else ifeq ($(strip $(APP_JSON)),)
 	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 else
 	@rm -fr $(BUILD) $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).elf
 endif
-
+	@rm -rf out/
+	@rm -f $(TARGET).zip
 
 #---------------------------------------------------------------------------------
 else
@@ -225,7 +333,13 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-ifeq ($(strip $(APP_JSON)),)
+ifeq ($(SWITCH2),1)
+
+all	:	$(OUTPUT).nso
+
+$(OUTPUT).nso	:	$(OUTPUT).elf
+
+else ifeq ($(strip $(APP_JSON)),)
 
 all	:	$(OUTPUT).nro
 

@@ -16,6 +16,7 @@
 #include <haze.hpp>
 #include <haze/ptp_data_builder.hpp>
 #include <haze/ptp_data_parser.hpp>
+#include <haze/overlapped_file_writer.hpp>
 #include <haze/ptp_responder_types.hpp>
 
 namespace haze {
@@ -121,24 +122,33 @@ namespace haze {
 
         /* Begin writing to the filesystem. */
         s64 size_remaining = size;
-        while (true) {
-            /* Read as many bytes as we can. */
-            u32 bytes_received;
-            const Result read_res = dp.ReadBuffer(m_buffers->file_system_data_buffer, FsBufferSize, std::addressof(bytes_received));
+        {
+            OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, static_cast<u64>(size));
 
-            /* Write to the file. */
-            u32 bytes_to_write = std::min<s64>(size_remaining, bytes_received);
-            R_TRY(m_fs.WriteFile(std::addressof(file), offset, m_buffers->file_system_data_buffer, bytes_to_write, 0));
+            while (true) {
+                /* Read as many bytes as we can. */
+                u8 *buffer;
+                R_TRY(writer.AcquireBuffer(std::addressof(buffer)));
 
-            size_remaining -= bytes_to_write;
-            offset += bytes_to_write;
+                u32 bytes_received;
+                const Result read_res = dp.ReadBuffer(buffer, FsBufferSize, std::addressof(bytes_received));
 
-            /* If we received fewer bytes than the batch size, or have written enough data, we're done. */
-            if (haze::ResultEndOfTransmission::Includes(read_res) || size_remaining == 0) {
-                break;
+                /* Write to the file. */
+                u32 bytes_to_write = std::min<s64>(size_remaining, bytes_received);
+                R_TRY(writer.Submit(offset, bytes_to_write));
+
+                size_remaining -= bytes_to_write;
+                offset += bytes_to_write;
+
+                /* If we received fewer bytes than the batch size, or have written enough data, we're done. */
+                if (haze::ResultEndOfTransmission::Includes(read_res) || size_remaining == 0) {
+                    break;
+                }
+
+                R_TRY(read_res);
             }
 
-            R_TRY(read_res);
+            R_TRY(writer.Finish());
         }
 
         /* Keep the tracked size in sync so this host-initiated write doesn't raise an event. */
