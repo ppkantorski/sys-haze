@@ -47,16 +47,20 @@ namespace haze {
         s64 file_size = 0;
         R_TRY(m_fs.GetFileSize(std::addressof(file), std::addressof(file_size)));
 
-        /* Ensure the requested offset and size are within range. */
-        R_UNLESS(offset + size > offset, haze::ResultInvalidArgument());
-        R_UNLESS(static_cast<u64>(file_size) <= offset + size, haze::ResultInvalidArgument());
+        HAZE_LOG("  GetPartialObject64 of \"%s\": offset %llu, size %u, file is %lld bytes", obj->GetName(),
+                 static_cast<unsigned long long>(offset), size, static_cast<long long>(file_size));
+
+        /* The offset must be inside the file; a range past its end is cut to the end, as
+         * Android's MTP server does (a host reads a file in chunks, the last one short). */
+        R_UNLESS(offset <= static_cast<u64>(file_size), haze::ResultInvalidArgument());
+        size = static_cast<u32>(std::min<u64>(size, static_cast<u64>(file_size) - offset));
 
         /* Send the header and data size. */
         R_TRY(db.AddDataHeader(m_request_header, size));
 
         /* Begin reading the file, writing data to the builder as we progress. */
         s64 size_remaining = size;
-        while (true) {
+        while (size_remaining > 0) {
             /* Get the next batch. */
             u64 bytes_to_read = std::min<s64>(FsBufferSize, size_remaining);
             u64 bytes_read;
@@ -78,21 +82,24 @@ namespace haze {
         /* Flush the data response. */
         R_TRY(db.Commit());
 
-        /* Write the success response. */
-        R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
+        /* Write the success response, with the number of bytes sent (as Android's MTP server
+         * answers GetPartialObject64). */
+        const u32 bytes_sent = static_cast<u32>(size - size_remaining);
+        R_RETURN(this->WriteResponse(PtpResponseCode_Ok, bytes_sent));
     }
 
     Result PtpResponder::SendPartialObject(PtpDataParser &rdp) {
-        /* Get the object ID, offset, and size for the file we want to write. */
+        /* Get the object ID, offset, and size for the file we want to write: Android's order,
+         * the same as GetPartialObject64's. The object is the one named here. */
         u32 object_id, size;
         u64 offset;
         R_TRY(rdp.Read(std::addressof(object_id)));
-        R_TRY(rdp.Read(std::addressof(size)));
         R_TRY(rdp.Read(std::addressof(offset)));
+        R_TRY(rdp.Read(std::addressof(size)));
         R_TRY(rdp.Finalize());
 
         /* Check if we know about the object. If we don't, it's an error. */
-        auto * const obj = m_object_database.GetObjectById(m_send_object_id);
+        auto * const obj = m_object_database.GetObjectById(object_id);
         R_UNLESS(obj != nullptr, haze::ResultInvalidObjectId());
 
         /* Lock the object as a file. */
@@ -105,6 +112,9 @@ namespace haze {
         /* Get the file's size. */
         s64 file_size = 0;
         R_TRY(m_fs.GetFileSize(std::addressof(file), std::addressof(file_size)));
+
+        HAZE_LOG("  SendPartialObject to \"%s\": offset %llu, size %u, file is %lld bytes", obj->GetName(),
+                 static_cast<unsigned long long>(offset), size, static_cast<long long>(file_size));
 
         /* Ensure the requested offset and size are within range. */
         R_UNLESS(offset + size > offset, haze::ResultInvalidArgument());
@@ -119,9 +129,11 @@ namespace haze {
         R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,  haze::ResultUnknownRequestType());
         R_UNLESS(data_header.code == m_request_header.code,         haze::ResultOperationNotSupported());
         R_UNLESS(data_header.trans_id == m_request_header.trans_id, haze::ResultOperationNotSupported());
+        dp.SetContainerLength(data_header.length);
 
         /* Begin writing to the filesystem. */
         s64 size_remaining = size;
+        ON_RESULT_FAILURE { HAZE_LOG("  SendPartialObject stopped with %lld of %u bytes left", static_cast<long long>(size_remaining), size); };
         {
             OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, static_cast<u64>(size));
 
@@ -151,11 +163,16 @@ namespace haze {
             R_TRY(writer.Finish());
         }
 
+        HAZE_LOG("  SendPartialObject: container %u bytes, wrote %lld of %u bytes", data_header.length,
+                  static_cast<long long>(size - size_remaining), size);
+
         /* Keep the tracked size in sync so this host-initiated write doesn't raise an event. */
         this->UpdateObjectSize(obj, std::addressof(file));
 
-        /* Write the success response. */
-        R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
+        /* Write the success response, with the number of bytes written: hosts check it against
+         * what they sent (Android's MTP server answers SendPartialObject the same way). */
+        const u32 bytes_written = static_cast<u32>(size - size_remaining);
+        R_RETURN(this->WriteResponse(PtpResponseCode_Ok, bytes_written));
     }
 
     Result PtpResponder::TruncateObject(PtpDataParser &dp) {

@@ -101,6 +101,7 @@ namespace haze {
             Result HandleRequest();
             Result HandleRequestImpl();
             Result HandleCommandRequest(PtpDataParser &dp);
+            Result DispatchCommand(PtpDataParser &dp);
             void ForceCloseSession();
 
             Result WriteResponse(PtpResponseCode code, const void* data, size_t size);

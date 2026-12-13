@@ -91,8 +91,15 @@ sdmc:/
 │       └── sys-haze.nso            ← sys-haze plugin (Switch 2)
 └── config/
     └── sys-haze/
-        └── config.ini              ← optional: custom partitions
+        ├── config.ini              ← optional: custom partitions
+        └── mtp.log                 ← optional: transfer log (see below)
 ```
+
+---
+
+## Transfer Log
+
+If a transfer fails, sys-haze can record what happened. Create an empty file at `sdmc:/config/sys-haze/mtp.log`, then restart sys-haze (or reboot). Each run writes a fresh log and keeps the previous one as `mtp.prev.log`. The log is capped at 32 MB. Delete `mtp.log` to turn logging off again.
 
 ---
 

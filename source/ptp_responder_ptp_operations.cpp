@@ -486,6 +486,7 @@ namespace haze {
         R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,  haze::ResultUnknownRequestType());
         R_UNLESS(data_header.code == m_request_header.code,         haze::ResultOperationNotSupported());
         R_UNLESS(data_header.trans_id == m_request_header.trans_id, haze::ResultOperationNotSupported());
+        dp.SetContainerLength(data_header.length);
 
         /* Read in the object info. */
         R_TRY(dp.Read(std::addressof(info.storage_id)));
@@ -508,6 +509,9 @@ namespace haze {
         R_TRY(dp.ReadString(m_buffers->modification_date_string_buffer));
         R_TRY(dp.ReadString(m_buffers->keywords_string_buffer));
         R_TRY(dp.Finalize());
+
+        HAZE_LOG("  SendObjectInfo: \"%s\", format 0x%04x, size %u, parent 0x%08x", m_buffers->filename_string_buffer,
+                  static_cast<u32>(info.object_format), info.object_compressed_size, parent_object);
 
         /* Rewrite requests for creating in storage directories. */
         if (parent_object == PtpGetObjectHandles_RootParent) {
@@ -551,6 +555,9 @@ namespace haze {
             m_send_object_id = new_object_info.object_id;
         }
 
+        HAZE_LOG("  created object 0x%08x: %s, \"%s\"", new_object_info.object_id,
+                 obj->m_is_dir ? "folder" : (info.object_compressed_size == 0xFFFFFFFFu ? "file of 4 GiB or more" : "file"), obj->GetName());
+
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok, new_object_info));
     }
@@ -569,6 +576,7 @@ namespace haze {
         R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,  haze::ResultUnknownRequestType());
         R_UNLESS(data_header.code == m_request_header.code,         haze::ResultOperationNotSupported());
         R_UNLESS(data_header.trans_id == m_request_header.trans_id, haze::ResultOperationNotSupported());
+        dp.SetContainerLength(data_header.length);
 
         /* Check if we know about the object. If we don't, it's an error. */
         auto * const obj = m_object_database.GetObjectById(m_send_object_id);
@@ -583,6 +591,7 @@ namespace haze {
 
         /* Truncate the file after locking for write. */
         s64 offset = 0;
+        ON_RESULT_FAILURE { HAZE_LOG("  SendObject to \"%s\" stopped after %lld bytes", obj->GetName(), static_cast<long long>(offset)); };
         R_TRY(m_fs.SetFileSize(std::addressof(file), 0));
 
         /* Expand to the needed size. */
@@ -618,6 +627,8 @@ namespace haze {
 
             R_TRY(writer.Finish());
         }
+
+        HAZE_LOG("  SendObject: container %u bytes, received %lld bytes", data_header.length, static_cast<long long>(offset));
 
         /* Truncate the file to the received size. */
         R_TRY(m_fs.SetFileSize(std::addressof(file), offset));

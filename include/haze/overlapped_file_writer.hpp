@@ -148,6 +148,11 @@ namespace haze {
 
                     const Result rc = fsFileWrite(m_file, first.offset, first.buffer, size, FsWriteOption_None);
 
+                    if (R_FAILED(rc)) {
+                        HAZE_LOG("  file write of %llu bytes at %lld failed: result 0x%x", static_cast<unsigned long long>(size),
+                                 static_cast<long long>(first.offset), rc.GetValue());
+                    }
+
                     mutexLock(std::addressof(m_mutex));
                     if (R_FAILED(rc)) {
                         m_result = rc;
@@ -236,6 +241,9 @@ namespace haze {
                     m_slots[0].buffer = static_buffer;
                     m_num_slots = 1;
                 }
+
+                HAZE_LOG("  file writer: %d slots of %u KiB, heap borrowed %zu KiB, %s", m_num_slots,
+                         static_cast<u32>(FsBufferSize / 1024), m_borrowed_size / 1024, m_threaded ? "threaded" : "serial");
             }
 
             void ReleaseSlots() {
@@ -287,7 +295,11 @@ namespace haze {
             Result Submit(s64 offset, u32 size) {
                 if (!m_threaded) {
                     R_SUCCEED_IF(size == 0);
-                    R_RETURN(fsFileWrite(m_file, offset, m_slots[0].buffer, size, FsWriteOption_None));
+                    const Result rc = fsFileWrite(m_file, offset, m_slots[0].buffer, size, FsWriteOption_None);
+                    if (R_FAILED(rc)) {
+                        HAZE_LOG("  file write of %u bytes at %lld failed: result 0x%x", size, static_cast<long long>(offset), rc.GetValue());
+                    }
+                    R_RETURN(rc);
                 }
 
                 mutexLock(std::addressof(m_mutex));

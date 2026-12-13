@@ -28,8 +28,19 @@ namespace haze {
             u32 m_received_size;
             u32 m_offset;
             u8 *m_data;
+            u64 m_total_received;
+            u32 m_container_length;
+            bool m_short_transfer;
             bool m_eot;
         private:
+            /* The data phase ends with a short transfer. When the container header gave the
+             * phase's length, a short transfer before that length is only the host splitting its
+             * writes (some hosts send the header, or each chunk of a file, as its own transfer),
+             * so reading goes on until the whole length has arrived. */
+            void UpdateEndOfTransmission() {
+                m_eot = m_short_transfer && (m_container_length == 0 || m_total_received >= m_container_length);
+            }
+
             Result Flush() {
                 R_UNLESS(!m_eot, haze::ResultEndOfTransmission());
 
@@ -37,9 +48,17 @@ namespace haze {
                 m_offset = 0;
 
                 ON_SCOPE_EXIT {
+                    const bool first = m_total_received == 0;
+
                     /* End of transmission occurs when receiving a bulk transfer less than the buffer size. */
                     /* PTP uses zero-length termination, so zero is a possible size to receive. */
-                    m_eot = m_received_size < haze::UsbBulkPacketBufferSize;
+                    m_total_received += m_received_size;
+                    m_short_transfer = m_received_size < haze::UsbBulkPacketBufferSize;
+                    this->UpdateEndOfTransmission();
+
+                    if (mtplog::IsOpen()) {
+                        this->LogReceived(first);
+                    }
                 };
 
                 /* Only the very first packet (the next command) is waited for in idle mode. */
@@ -50,8 +69,45 @@ namespace haze {
 
                 R_RETURN(m_server->ReadPacket(m_data, haze::UsbBulkPacketBufferSize, std::addressof(m_received_size)));
             }
+            /* What a receive brought, for the transfer log. */
+            void LogReceived(bool first) const {
+                if (first && m_received_size >= sizeof(PtpUsbBulkContainer)) {
+                    PtpUsbBulkContainer header;
+                    std::memcpy(std::addressof(header), m_data, sizeof(header));
+                    char hex[3 * 24 + 1];
+                    HAZE_LOG("  container: length %u type %u code 0x%04x tx %u, in a transfer of %u bytes: %s", header.length,
+                             static_cast<u32>(header.type), static_cast<u32>(header.code), header.trans_id, m_received_size,
+                             mtplog::Hex(hex, m_data, m_received_size, 24));
+                } else if (first) {
+                    char hex[3 * 24 + 1];
+                    HAZE_LOG("  first transfer of %u bytes is smaller than a container header: %s", m_received_size,
+                             mtplog::Hex(hex, m_data, m_received_size, 24));
+                }
+
+                if (m_container_length == 0) {
+                    return;
+                }
+                if (m_short_transfer && !m_eot) {
+                    HAZE_LOG("  short transfer of %u bytes at %llu of %u: the host split its data, reading on", m_received_size,
+                             static_cast<unsigned long long>(m_total_received), m_container_length);
+                }
+                if (m_eot) {
+                    HAZE_LOG("  data phase complete: %llu of %u bytes%s", static_cast<unsigned long long>(m_total_received), m_container_length,
+                             m_total_received == m_container_length ? "" : " (MISMATCH: the host sent more than its header said)");
+                }
+            }
         public:
-            constexpr explicit PtpDataParser(void *data, AsyncUsbServer *server, UsbIdleHandler *idle_handler = nullptr) : m_server(server), m_idle_handler(idle_handler), m_received_size(), m_offset(), m_data(static_cast<u8 *>(data)), m_eot() { /* ... */ }
+            constexpr explicit PtpDataParser(void *data, AsyncUsbServer *server, UsbIdleHandler *idle_handler = nullptr) : m_server(server), m_idle_handler(idle_handler), m_received_size(), m_offset(), m_data(static_cast<u8 *>(data)), m_total_received(), m_container_length(), m_short_transfer(), m_eot() { /* ... */ }
+
+            /* The length field of a data phase's container header, header included. Unknown
+             * (0xFFFFFFFF, an object of 4 GiB or more) keeps the short transfer as the only end. */
+            void SetContainerLength(u32 length) {
+                m_container_length = (length >= sizeof(PtpUsbBulkContainer) && length != 0xFFFFFFFFu) ? length : 0;
+                this->UpdateEndOfTransmission();
+                HAZE_LOG("  data phase: container length %u (%s), %llu bytes received so far%s", length,
+                         m_container_length != 0 ? "reading to that length" : "unknown, reading to a short transfer",
+                         static_cast<unsigned long long>(m_total_received), m_eot ? ", already complete" : "");
+            }
 
             Result Finalize() {
                 /* Read until the transmission completes. */

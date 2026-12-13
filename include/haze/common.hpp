@@ -45,3 +45,5 @@ namespace haze {
     using Result = ::ams::Result;
 
 }
+
+#include <haze/mtp_log.hpp>

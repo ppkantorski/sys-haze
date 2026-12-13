@@ -401,6 +401,7 @@ namespace haze {
         R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,      haze::ResultUnknownRequestType());
         R_UNLESS(data_header.code == m_request_header.code,             haze::ResultOperationNotSupported());
         R_UNLESS(data_header.trans_id == m_request_header.trans_id,     haze::ResultOperationNotSupported());
+        dp.SetContainerLength(data_header.length);
 
         /* Ensure we have a valid property code before continuing. */
         R_UNLESS(property_code == PtpObjectPropertyCode_ObjectFileName, haze::ResultUnknownPropertyCode());
