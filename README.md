@@ -92,14 +92,15 @@ sdmc:/
 └── config/
     └── sys-haze/
         ├── config.ini              ← optional: custom partitions
-        └── mtp.log                 ← optional: transfer log (see below)
+        ├── logging.flag            ← optional: turns on the transfer log
+        └── log.txt                 ← transfer log (see below)
 ```
 
 ---
 
 ## Transfer Log
 
-If a transfer fails, sys-haze can record what happened. Create an empty file at `sdmc:/config/sys-haze/mtp.log`, then restart sys-haze (or reboot). Each run writes a fresh log and keeps the previous one as `mtp.prev.log`. The log is capped at 32 MB. Delete `mtp.log` to turn logging off again.
+If a transfer fails, sys-haze can record what happened. Create an empty file at `sdmc:/config/sys-haze/logging.flag`, then restart sys-haze (or reboot). Everything is written to `sdmc:/config/sys-haze/log.txt`: USB transfers, every command and response by name, data phases, events and file errors. Each start of sys-haze begins with a `==== sys-haze <version> started ====` line, so a run that hung is still in the log after a reboot. The log is cleared at the next start once it has grown past 16 MB, and stops growing at 32 MB, so it can never fill the SD card. Delete `logging.flag` to turn logging off again.
 
 ---
 

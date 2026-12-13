@@ -149,8 +149,8 @@ namespace haze {
                     const Result rc = fsFileWrite(m_file, first.offset, first.buffer, size, FsWriteOption_None);
 
                     if (R_FAILED(rc)) {
-                        HAZE_LOG("  file write of %llu bytes at %lld failed: result 0x%x", static_cast<unsigned long long>(size),
-                                 static_cast<long long>(first.offset), rc.GetValue());
+                        HAZE_LOG("  file write of %llu bytes at offset %lld failed: %s", static_cast<unsigned long long>(size),
+                                 static_cast<long long>(first.offset), mtplog::ResultText(rc.GetValue()).text);
                     }
 
                     mutexLock(std::addressof(m_mutex));
@@ -297,7 +297,7 @@ namespace haze {
                     R_SUCCEED_IF(size == 0);
                     const Result rc = fsFileWrite(m_file, offset, m_slots[0].buffer, size, FsWriteOption_None);
                     if (R_FAILED(rc)) {
-                        HAZE_LOG("  file write of %u bytes at %lld failed: result 0x%x", size, static_cast<long long>(offset), rc.GetValue());
+                        HAZE_LOG("  file write of %u bytes at offset %lld failed: %s", size, static_cast<long long>(offset), mtplog::ResultText(rc.GetValue()).text);
                     }
                     R_RETURN(rc);
                 }

@@ -23,8 +23,17 @@ namespace haze {
 
         constinit bool g_logged_configured = false;
 
-        const char *EndpointName(bool read) {
-            return read ? "in " : "out";
+        const char *DirectionName(bool read) {
+            return read ? "receive" : "send";
+        }
+
+        const char *SpeedName(UsbDeviceSpeed speed) {
+            switch (speed) {
+                case UsbDeviceSpeed_Full:  return "full speed (USB 1.1)";
+                case UsbDeviceSpeed_High:  return "high speed (USB 2.0)";
+                case UsbDeviceSpeed_Super: return "super speed (USB 3.0)";
+                default:                   return "unknown speed";
+            }
         }
 
         /* Logs the link once each time the host configures the device. */
@@ -36,11 +45,15 @@ namespace haze {
 
             UsbDeviceSpeed speed = UsbDeviceSpeed_None;
             const Result rc = usbDsGetSpeed(std::addressof(speed));
-            HAZE_LOG("usb configured: speed %u (2 full, 3 high, 4 super; result 0x%x)", static_cast<u32>(speed), rc.GetValue());
+            if (R_SUCCEEDED(rc)) {
+                HAZE_LOG("usb connected: host configured the device at %s", SpeedName(speed));
+            } else {
+                HAZE_LOG("usb connected: host configured the device, speed query failed: %s", mtplog::ResultText(rc.GetValue()).text);
+            }
         }
 
         void LogNotConfigured() {
-            HAZE_LOG("usb not configured (cable out, host reset or not set up yet): waiting");
+            HAZE_LOG("usb disconnected: no host has configured the device (cable out, host reset or not set up yet), waiting");
             mtplog::Flush();
             g_logged_configured = false;
         }
@@ -79,7 +92,7 @@ namespace haze {
         UsbSessionEndpoint ep = read ? UsbSessionEndpoint_Read : UsbSessionEndpoint_Write;
         const Result post_rc = g_usb_session.TransferAsync(ep, page, size, std::addressof(urb_id));
         if (R_FAILED(post_rc)) {
-            HAZE_LOG("usb %s post of %u bytes failed: result 0x%x", EndpointName(!read), size, post_rc.GetValue());
+            HAZE_LOG("usb %s of %u bytes could not be started: %s", DirectionName(read), size, mtplog::ResultText(post_rc.GetValue()).text);
             R_THROW(post_rc);
         }
 
@@ -91,15 +104,15 @@ namespace haze {
         const u64 start = armGetSystemTick();
         const Result wait_rc = m_reactor->WaitFor(std::addressof(waiter_idx), waiterForEvent(g_usb_session.GetCompletionEvent(ep)));
         if (R_FAILED(wait_rc)) {
-            HAZE_LOG("usb %s wait for %u bytes ended: result 0x%x after %llu ms", EndpointName(!read), size, wait_rc.GetValue(),
+            HAZE_LOG("usb %s of %u bytes interrupted: %s after %llu ms", DirectionName(read), size, mtplog::ResultText(wait_rc.GetValue()).text,
                      static_cast<unsigned long long>(armTicksToNs(armGetSystemTick() - start) / 1'000'000ull));
             R_THROW(wait_rc);
         }
 
         /* Return what we transferred. */
         const Result rc = g_usb_session.GetTransferResult(ep, urb_id, out_size_transferred);
-        HAZE_LOG("usb %s %u of %u bytes in %llu ms: result 0x%x", EndpointName(!read), R_SUCCEEDED(rc) ? *out_size_transferred : 0, size,
-                 static_cast<unsigned long long>(armTicksToNs(armGetSystemTick() - start) / 1'000'000ull), rc.GetValue());
+        HAZE_LOG("usb %s %u of %u bytes in %llu ms: %s", DirectionName(read), R_SUCCEEDED(rc) ? *out_size_transferred : 0, size,
+                 static_cast<unsigned long long>(armTicksToNs(armGetSystemTick() - start) / 1'000'000ull), mtplog::ResultText(rc.GetValue()).text);
         R_RETURN(rc);
     }
 
@@ -121,7 +134,7 @@ namespace haze {
         /* Begin the read transfer. */
         const Result post_rc = g_usb_session.TransferAsync(UsbSessionEndpoint_Read, page, size, std::addressof(urb_id));
         if (R_FAILED(post_rc)) {
-            HAZE_LOG("usb out post of %u bytes (next command) failed: result 0x%x", size, post_rc.GetValue());
+            HAZE_LOG("usb receive of the next request could not be started: %s", mtplog::ResultText(post_rc.GetValue()).text);
             R_THROW(post_rc);
         }
         const u64 start = armGetSystemTick();
@@ -142,7 +155,7 @@ namespace haze {
                 continue;
             }
             if (R_FAILED(rc)) {
-                HAZE_LOG("usb out wait for the next command ended: result 0x%x", rc.GetValue());
+                HAZE_LOG("usb wait for the next request interrupted: %s", mtplog::ResultText(rc.GetValue()).text);
                 R_THROW(rc);
             }
 
@@ -157,8 +170,8 @@ namespace haze {
 
         /* Return what we transferred. */
         const Result rc = g_usb_session.GetTransferResult(UsbSessionEndpoint_Read, urb_id, out_size_transferred);
-        HAZE_LOG("usb out %u of %u bytes (next command, waited %llu ms): result 0x%x", R_SUCCEEDED(rc) ? *out_size_transferred : 0, size,
-                 static_cast<unsigned long long>(armTicksToNs(armGetSystemTick() - start) / 1'000'000ull), rc.GetValue());
+        HAZE_LOG("usb receive %u of %u bytes (next request, after %llu ms idle): %s", R_SUCCEEDED(rc) ? *out_size_transferred : 0, size,
+                 static_cast<unsigned long long>(armTicksToNs(armGetSystemTick() - start) / 1'000'000ull), mtplog::ResultText(rc.GetValue()).text);
         R_RETURN(rc);
     }
 
@@ -168,7 +181,7 @@ namespace haze {
 
     Result AsyncUsbServer::GetInterruptResult(u32 urb_id, u32 *out_size_transferred) const {
         const Result rc = g_usb_session.GetTransferResult(UsbSessionEndpoint_Interrupt, urb_id, out_size_transferred);
-        HAZE_LOG("event transfer done: result 0x%x", rc.GetValue());
+        HAZE_LOG("event delivered to the host: %s", mtplog::ResultText(rc.GetValue()).text);
         R_RETURN(rc);
     }
 

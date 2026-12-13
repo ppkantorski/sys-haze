@@ -23,19 +23,22 @@
 
 /* Transfer log, for finding out why a host fails to talk to sys-haze.
  *
- * Off unless sdmc:/config/sys-haze/mtp.log exists when sys-haze starts: creating that file
- * (empty) turns it on, deleting it turns it off. Each start then keeps the last run's log as
- * mtp.prev.log and writes a new mtp.log: every USB transfer (direction, size asked for, size
- * moved, time, result), every container header received, every command with its parameters,
- * every response and event, how each data phase ended, file errors and link changes, each
- * line stamped with milliseconds since boot.
+ * Off unless sdmc:/config/sys-haze/logging.flag exists when sys-haze starts: creating that
+ * file (empty) turns it on, deleting it turns it off. Everything goes to one file,
+ * sdmc:/config/sys-haze/log.txt. Each start appends a header line with the version, so a
+ * reboot after a hang keeps the log of the run that hung. The log records every USB transfer
+ * (direction, size asked for, size moved, time, result), every container header received,
+ * every command and response by name with its parameters, every event, how each data phase
+ * ended, file errors and link changes, each line stamped with milliseconds since boot.
  *
  * The file is flushed before sys-haze waits on USB, so a transfer that hangs still leaves
- * every line before it on the card. Logging stops at MaxSize. */
+ * every line before it on the card. A log that has grown past ResetSize is started over at
+ * the next start, and logging stops at MaxSize, so the file cannot fill the card. */
 namespace haze::mtplog {
 
-    constexpr const char *LogPath   = "sdmc:/config/sys-haze/mtp.log";
-    constexpr const char *PrevPath  = "sdmc:/config/sys-haze/mtp.prev.log";
+    constexpr const char *FlagPath  = "sdmc:/config/sys-haze/logging.flag";
+    constexpr const char *LogPath   = "sdmc:/config/sys-haze/log.txt";
+    constexpr long ResetSize        = 16 * 1024 * 1024;
     constexpr long MaxSize          = 32 * 1024 * 1024;
 
     struct State {
@@ -52,17 +55,26 @@ namespace haze::mtplog {
         return s_state;
     }
 
-    /* Once per process: when mtp.log exists, keeps it as mtp.prev.log and starts a new one. */
+    /* Once per process: when logging.flag exists, opens log.txt and appends a header for this run. */
     inline void Open() {
         State &s = GetState();
         mutexLock(std::addressof(s.mutex));
         if (!s.tried) {
             s.tried = true;
             struct stat st;
-            if (stat(LogPath, std::addressof(st)) == 0) {
-                remove(PrevPath);
-                rename(LogPath, PrevPath);
-                s.file = fopen(LogPath, "w");
+            if (stat(FlagPath, std::addressof(st)) == 0) {
+                const bool reset = stat(LogPath, std::addressof(st)) == 0 && st.st_size >= ResetSize;
+                s.file = fopen(LogPath, reset ? "w" : "a");
+                if (s.file != nullptr) {
+                    fseek(s.file, 0, SEEK_END);
+                    s.size = ftell(s.file);
+                    const unsigned long long ms = armTicksToNs(armGetSystemTick()) / 1'000'000ull;
+                    const int written = fprintf(s.file, "%s==== sys-haze %s started, %llu ms after boot%s ====\n",
+                                                s.size > 0 ? "\n" : "", HAZE_VERSION, ms,
+                                                reset ? " (previous log was over 16 MB and was cleared)" : "");
+                    s.size += written > 0 ? written : 0;
+                    s.dirty = true;
+                }
             }
         }
         mutexUnlock(std::addressof(s.mutex));
@@ -87,7 +99,7 @@ namespace haze::mtplog {
             s.size += written > 0 ? written : 0;
             s.dirty = true;
             if (s.size >= MaxSize) {
-                fputs("log size limit reached, logging stopped\n", s.file);
+                fputs("log.txt reached 32 MB, logging stopped for this run\n", s.file);
                 s.capped = true;
                 fflush(s.file);
                 s.dirty = false;
@@ -134,6 +146,102 @@ namespace haze::mtplog {
         }
         out[at] = '\0';
         return out;
+    }
+
+    /* A result as "ok" or in the 2XXX-YYYY form the console shows, with its raw value. */
+    struct ResultString {
+        char text[32];
+    };
+
+    inline ResultString ResultText(u32 value) {
+        ResultString out;
+        if (value == 0) {
+            std::snprintf(out.text, sizeof(out.text), "ok");
+        } else {
+            std::snprintf(out.text, sizeof(out.text), "%04u-%04u (0x%x)", 2000 + (value & 0x1FF), (value >> 9) & 0x1FFF, value);
+        }
+        return out;
+    }
+
+    inline const char *OperationName(u16 code) {
+        switch (code) {
+            case 0x1001: return "GetDeviceInfo";
+            case 0x1002: return "OpenSession";
+            case 0x1003: return "CloseSession";
+            case 0x1004: return "GetStorageIds";
+            case 0x1005: return "GetStorageInfo";
+            case 0x1006: return "GetNumObjects";
+            case 0x1007: return "GetObjectHandles";
+            case 0x1008: return "GetObjectInfo";
+            case 0x1009: return "GetObject";
+            case 0x100a: return "GetThumb";
+            case 0x100b: return "DeleteObject";
+            case 0x100c: return "SendObjectInfo";
+            case 0x100d: return "SendObject";
+            case 0x1014: return "GetDevicePropDesc";
+            case 0x1015: return "GetDevicePropValue";
+            case 0x1016: return "SetDevicePropValue";
+            case 0x1019: return "MoveObject";
+            case 0x101a: return "CopyObject";
+            case 0x101b: return "GetPartialObject";
+            case 0x95c1: return "GetPartialObject64";
+            case 0x95c2: return "SendPartialObject";
+            case 0x95c3: return "TruncateObject";
+            case 0x95c4: return "BeginEditObject";
+            case 0x95c5: return "EndEditObject";
+            case 0x9801: return "GetObjectPropsSupported";
+            case 0x9802: return "GetObjectPropDesc";
+            case 0x9803: return "GetObjectPropValue";
+            case 0x9804: return "SetObjectPropValue";
+            case 0x9805: return "GetObjectPropList";
+            case 0x9806: return "SetObjectPropList";
+            case 0x9808: return "SendObjectPropList";
+            case 0x9810: return "GetObjectReferences";
+            case 0x9811: return "SetObjectReferences";
+            default:     return "unknown operation";
+        }
+    }
+
+    inline const char *ResponseName(u16 code) {
+        switch (code) {
+            case 0x2001: return "Ok";
+            case 0x2002: return "GeneralError";
+            case 0x2003: return "SessionNotOpen";
+            case 0x2004: return "InvalidTransactionId";
+            case 0x2005: return "OperationNotSupported";
+            case 0x2006: return "ParameterNotSupported";
+            case 0x2007: return "IncompleteTransfer";
+            case 0x2008: return "InvalidStorageId";
+            case 0x2009: return "InvalidObjectHandle";
+            case 0x200c: return "StoreFull";
+            case 0x200d: return "ObjectWriteProtected";
+            case 0x200e: return "StoreReadOnly";
+            case 0x200f: return "AccessDenied";
+            case 0x2019: return "DeviceBusy";
+            case 0x201a: return "InvalidParentObject";
+            case 0x201d: return "InvalidParameter";
+            case 0x201e: return "SessionAlreadyOpened";
+            case 0x201f: return "TransactionCanceled";
+            case 0xa801: return "InvalidObjectPropCode";
+            case 0xa802: return "InvalidObjectPropFormat";
+            case 0xa803: return "InvalidObjectPropValue";
+            case 0xa809: return "ObjectTooLarge";
+            case 0xa80a: return "ObjectPropNotSupported";
+            default:     return "unknown response";
+        }
+    }
+
+    inline const char *EventName(u16 code) {
+        switch (code) {
+            case 0x4002: return "ObjectAdded";
+            case 0x4003: return "ObjectRemoved";
+            case 0x4004: return "StoreAdded";
+            case 0x4005: return "StoreRemoved";
+            case 0x4007: return "ObjectInfoChanged";
+            case 0x400a: return "StoreFull";
+            case 0x400c: return "StorageInfoChanged";
+            default:     return "unknown event";
+        }
     }
 
 }

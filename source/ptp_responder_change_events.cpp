@@ -74,7 +74,8 @@ namespace haze {
         std::memcpy(buf + 0xC, std::addressof(param),    sizeof(param));
 
         const Result post_rc = m_usb_server.PostInterruptAsync(buf, length, std::addressof(m_event_urb_id));
-        HAZE_LOG("event 0x%04x for object 0x%08x sent: result 0x%x", static_cast<u32>(code), param, post_rc.GetValue());
+        HAZE_LOG("event %s (0x%04x) for object 0x%08x queued: %s", mtplog::EventName(code), static_cast<u32>(code), param,
+                 mtplog::ResultText(post_rc.GetValue()).text);
         if (R_SUCCEEDED(post_rc)) {
             m_event_in_flight = true;
             m_pending_event_head = (m_pending_event_head + 1) % MaxPendingEvents;

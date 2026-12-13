@@ -43,7 +43,7 @@ namespace haze {
 
         mtplog::Open();
         const Result rc = m_usb_server.Initialize(std::addressof(MtpInterfaceInfo), SwitchMtpIdVendor, SwitchMtpIdProduct, reactor);
-        HAZE_LOG("responder start: usb init result 0x%x", rc.GetValue());
+        HAZE_LOG("usb interface set up: %s", mtplog::ResultText(rc.GetValue()).text);
         mtplog::Flush();
         R_RETURN(rc);
     }
@@ -215,14 +215,16 @@ namespace haze {
             R_TRY_CATCH(this->HandleRequest()) {
                 R_CATCH(haze::ResultStopRequested, haze::ResultFocusLost) {
                     /* If we encountered a stop condition, we're done.*/
-                    HAZE_LOG("responder stop: result 0x%x", static_cast<u32>(R_CURRENT_RESULT.GetValue()));
+                    HAZE_LOG("mtp stopped (%s): %s", haze::ResultStopRequested::Includes(R_CURRENT_RESULT) ? "stop requested" : "focus lost",
+                             mtplog::ResultText(R_CURRENT_RESULT.GetValue()).text);
                     mtplog::Flush();
                     R_THROW(R_CURRENT_RESULT);
                 }
                 R_CATCH_ALL() {
                     /* On other failures, try to handle another request. */
-                    HAZE_LOG("request failed, session closed: op 0x%04x tx %u, result 0x%x", static_cast<u32>(m_request_header.code),
-                             m_request_header.trans_id, static_cast<u32>(R_CURRENT_RESULT.GetValue()));
+                    HAZE_LOG("%s (0x%04x) tx %u could not be completed: %s; session closed, waiting for the next request",
+                             mtplog::OperationName(m_request_header.code), static_cast<u32>(m_request_header.code), m_request_header.trans_id,
+                             mtplog::ResultText(R_CURRENT_RESULT.GetValue()).text);
                     continue;
                 }
             } R_END_TRY_CATCH;
@@ -290,7 +292,7 @@ namespace haze {
                     /* Not a command where one was due: the host and sys-haze disagree about where
                      * a transaction ended. */
                     char hex[3 * 32 + 1];
-                    HAZE_LOG("expected a command, got container type %u code 0x%04x tx %u length %u: %s",
+                    HAZE_LOG("expected a command but received container type %u, code 0x%04x, tx %u, length %u: %s",
                              static_cast<u32>(m_request_header.type), static_cast<u32>(m_request_header.code),
                              m_request_header.trans_id, m_request_header.length,
                              mtplog::Hex(hex, m_buffers->usb_bulk_read_buffer, sizeof(m_request_header), 32));
@@ -306,13 +308,17 @@ namespace haze {
             const u32 length = m_request_header.length;
             const size_t count = length > sizeof(PtpUsbBulkContainer) ? std::min<size_t>((length - sizeof(PtpUsbBulkContainer)) / sizeof(u32), 5) : 0;
             std::memcpy(params, m_buffers->usb_bulk_read_buffer + sizeof(PtpUsbBulkContainer), count * sizeof(u32));
-            HAZE_LOG("command 0x%04x tx %u, %u params: %08x %08x %08x %08x %08x", static_cast<u32>(m_request_header.code), m_request_header.trans_id,
-                     static_cast<u32>(count), params[0], params[1], params[2], params[3], params[4]);
+            char text[5 * 9 + 1] = "";
+            for (size_t i = 0; i < count; i++) {
+                std::snprintf(text + i * 9, sizeof(text) - i * 9, " %08x", params[i]);
+            }
+            HAZE_LOG("command %s (0x%04x) tx %u, params:%s", mtplog::OperationName(m_request_header.code), static_cast<u32>(m_request_header.code),
+                     m_request_header.trans_id, count != 0 ? text : " none");
         }
 
         const Result rc = this->DispatchCommand(dp);
         if (R_FAILED(rc)) {
-            HAZE_LOG("  command 0x%04x tx %u failed: result 0x%x", static_cast<u32>(m_request_header.code), m_request_header.trans_id, rc.GetValue());
+            HAZE_LOG("  %s failed: %s", mtplog::OperationName(m_request_header.code), mtplog::ResultText(rc.GetValue()).text);
         }
         R_RETURN(rc);
     }
@@ -349,7 +355,6 @@ namespace haze {
     }
 
     void PtpResponder::ForceCloseSession() {
-        HAZE_LOG("session closed after a failure (was %s)", m_session_open ? "open" : "not open");
         if (m_session_open) {
             m_session_open = false;
             m_object_database.Finalize();
@@ -365,8 +370,12 @@ namespace haze {
             if (count != 0) {
                 std::memcpy(params, data, count * sizeof(u32));
             }
-            HAZE_LOG("  response 0x%04x to 0x%04x tx %u, %u params: %08x %08x %08x", static_cast<u32>(code),
-                     static_cast<u32>(m_request_header.code), m_request_header.trans_id, static_cast<u32>(count), params[0], params[1], params[2]);
+            char text[5 * 9 + 1] = "";
+            for (size_t i = 0; i < count; i++) {
+                std::snprintf(text + i * 9, sizeof(text) - i * 9, " %08x", params[i]);
+            }
+            HAZE_LOG("  response %s (0x%04x) to %s tx %u, params:%s", mtplog::ResponseName(code), static_cast<u32>(code),
+                     mtplog::OperationName(m_request_header.code), m_request_header.trans_id, count != 0 ? text : " none");
         }
         PtpDataBuilder db(m_buffers->usb_bulk_write_buffer, std::addressof(m_usb_server));
         R_TRY(db.AddResponseHeader(m_request_header, code, size));
