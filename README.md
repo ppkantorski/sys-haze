@@ -30,7 +30,7 @@ It is based on [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/tr
 
 ## Installation
 
-### Switch 1
+### Switch 1 (Atmosphere)
 
 1. Download the latest `sys-haze-nx.zip` from [Releases](https://github.com/ppkantorski/sys-haze/releases/latest) and extract it to the root of your SD card.
     - It already has the right folder layout (`atmosphere/contents/0000000000000123/`).
