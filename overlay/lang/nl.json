@@ -1,0 +1,22 @@
+{
+	"Module": "Module",
+	"Enable": "Inschakelen",
+	"Start at Boot": "Starten bij opstarten",
+	"Start at Boot could not be changed.": "Starten bij opstarten kon niet worden gewijzigd.",
+	"sys-haze is not installed.": "sys-haze is niet geïnstalleerd.",
+	"Transfers": "Overdrachten",
+	"Not Connected": "Niet verbonden",
+	"Connected": "Verbonden",
+	"Upload Buffer": "Uploadbuffer",
+	"Notifications": "Meldingen",
+	"Notifications Enabled": "Meldingen ingeschakeld",
+	"Exclude Metadata": "Metadata uitsluiten",
+	"Diagnostics": "Diagnose",
+	"Transfer Log": "Overdrachtslogboek",
+	"The log could not be changed.": "Het logboek kon niet worden gewijzigd.",
+	"Delete Log": "Logboek verwijderen",
+	"None": "Geen",
+	"The log is in use: turn the log off and reconnect first.": "Logboek in gebruik: zet het uit en verbind opnieuw.",
+	"sys-haze could not be started.": "sys-haze kon niet worden gestart.",
+	"sys-haze could not be stopped.": "sys-haze kon niet worden gestopt."
+}

@@ -1,0 +1,22 @@
+{
+	"Module": "Moduł",
+	"Enable": "Włącz",
+	"Start at Boot": "Uruchamiaj przy starcie",
+	"Start at Boot could not be changed.": "Nie udało się zmienić uruchamiania przy starcie.",
+	"sys-haze is not installed.": "sys-haze nie jest zainstalowany.",
+	"Transfers": "Transfery",
+	"Not Connected": "Nie połączono",
+	"Connected": "Połączono",
+	"Upload Buffer": "Bufor wysyłania",
+	"Notifications": "Powiadomienia",
+	"Notifications Enabled": "Powiadomienia włączone",
+	"Exclude Metadata": "Wykluczaj metadane",
+	"Diagnostics": "Diagnostyka",
+	"Transfer Log": "Dziennik transferów",
+	"The log could not be changed.": "Nie udało się zmienić dziennika.",
+	"Delete Log": "Usuń dziennik",
+	"None": "Brak",
+	"The log is in use: turn the log off and reconnect first.": "Dziennik w użyciu: wyłącz go i połącz ponownie.",
+	"sys-haze could not be started.": "Nie udało się uruchomić sys-haze.",
+	"sys-haze could not be stopped.": "Nie udało się zatrzymać sys-haze."
+}

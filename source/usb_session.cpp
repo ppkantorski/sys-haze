@@ -234,12 +234,16 @@ namespace haze {
         usbDsExit();
     }
 
-    bool UsbSession::GetConfigured() const {
+    UsbState UsbSession::GetState() const {
         UsbState usb_state;
 
         HAZE_R_ABORT_UNLESS(usbDsGetState(std::addressof(usb_state)));
 
-        return usb_state == UsbState_Configured;
+        return usb_state;
+    }
+
+    bool UsbSession::GetConfigured() const {
+        return this->GetState() == UsbState_Configured;
     }
 
     Event *UsbSession::GetCompletionEvent(UsbSessionEndpoint ep) const {
@@ -248,6 +252,10 @@ namespace haze {
 
     Result UsbSession::TransferAsync(UsbSessionEndpoint ep, void *buffer, u32 size, u32 *out_urb_id) {
         R_RETURN(usbDsEndpoint_PostBufferAsync(m_endpoints[ep], buffer, size, out_urb_id));
+    }
+
+    Result UsbSession::CancelTransfers(UsbSessionEndpoint ep) {
+        R_RETURN(usbDsEndpoint_Cancel(m_endpoints[ep]));
     }
 
     Result UsbSession::GetTransferResult(UsbSessionEndpoint ep, u32 urb_id, u32 *out_transferred_size) {

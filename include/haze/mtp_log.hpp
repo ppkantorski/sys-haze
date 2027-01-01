@@ -23,16 +23,18 @@
 
 /* Transfer log, for finding out why a host fails to talk to sys-haze.
  *
- * Off unless sdmc:/config/sys-haze/logging.flag exists when sys-haze starts: creating that
- * file (empty) turns it on, deleting it turns it off. Everything goes to one file,
+ * Off unless sdmc:/config/sys-haze/logging.flag exists: creating that file (empty) turns it
+ * on, deleting it turns it off, at sys-haze's start or the next time a host connects. Everything goes to one file,
  * sdmc:/config/sys-haze/log.txt. Each start appends a header line with the version, so a
  * reboot after a hang keeps the log of the run that hung. The log records every USB transfer
  * (direction, size asked for, size moved, time, result), every container header received,
  * every command and response by name with its parameters, every event, how each data phase
  * ended, file errors and link changes, each line stamped with milliseconds since boot.
  *
- * The file is flushed before sys-haze waits on USB, so a transfer that hangs still leaves
- * every line before it on the card. A log that has grown past ResetSize is started over at
+ * The file is flushed before sys-haze waits for the host's next request, so a hang still leaves
+ * every line before it on the card. Within a transfer's data it is flushed at most every
+ * FlushIntervalNs: a flush per USB transfer waited behind the file data going to the card,
+ * and slowed the copy being logged to a quarter of its speed. A log that has grown past ResetSize is started over at
  * the next start, and logging stops at MaxSize, so the file cannot fill the card. */
 namespace haze::mtplog {
 
@@ -40,12 +42,15 @@ namespace haze::mtplog {
     constexpr const char *LogPath   = "sdmc:/config/sys-haze/log.txt";
     constexpr long ResetSize        = 16 * 1024 * 1024;
     constexpr long MaxSize          = 32 * 1024 * 1024;
+    constexpr s64 FlushIntervalNs   = 500'000'000;
+    constexpr size_t FileBufferSize = 64 * 1024;
 
     struct State {
         FILE *file;
         Mutex mutex;
         long size;
         bool dirty;
+        u64 last_flush_tick;
         bool tried;
         bool capped;
     };
@@ -66,6 +71,8 @@ namespace haze::mtplog {
                 const bool reset = stat(LogPath, std::addressof(st)) == 0 && st.st_size >= ResetSize;
                 s.file = fopen(LogPath, reset ? "w" : "a");
                 if (s.file != nullptr) {
+                    /* Lines go to the card in large pieces (between flushes). */
+                    setvbuf(s.file, nullptr, _IOFBF, FileBufferSize);
                     fseek(s.file, 0, SEEK_END);
                     s.size = ftell(s.file);
                     const unsigned long long ms = armTicksToNs(armGetSystemTick()) / 1'000'000ull;
@@ -78,6 +85,34 @@ namespace haze::mtplog {
             }
         }
         mutexUnlock(std::addressof(s.mutex));
+    }
+
+    /* At each session open: logging.flag made or deleted since (the overlay's switch) takes
+     * effect for the next connection, without restarting sys-haze. */
+    inline void Refresh() {
+        State &s = GetState();
+        struct stat st;
+        const bool wanted = stat(FlagPath, std::addressof(st)) == 0;
+
+        mutexLock(std::addressof(s.mutex));
+        if (!wanted && s.file != nullptr) {
+            const unsigned long long ms = armTicksToNs(armGetSystemTick()) / 1'000'000ull;
+            fprintf(s.file, "[%9llu] logging.flag removed: logging stopped\n", ms);
+            fclose(s.file);
+            s.file   = nullptr;
+            s.size   = 0;
+            s.dirty  = false;
+            s.capped = false;
+        }
+        const bool open_now = wanted && s.file == nullptr;
+        if (open_now) {
+            s.tried = false;
+        }
+        mutexUnlock(std::addressof(s.mutex));
+
+        if (open_now) {
+            Open();
+        }
     }
 
     inline bool IsOpen() {
@@ -127,8 +162,21 @@ namespace haze::mtplog {
         if (s.dirty) {
             fflush(s.file);
             s.dirty = false;
+            s.last_flush_tick = armGetSystemTick();
         }
         mutexUnlock(std::addressof(s.mutex));
+    }
+
+    /* Flush, unless the last one was less than FlushIntervalNs ago. For transfers inside a data phase. */
+    inline void FlushPeriodic() {
+        State &s = GetState();
+        if (s.file == nullptr || !s.dirty) {
+            return;
+        }
+        if (armTicksToNs(armGetSystemTick() - s.last_flush_tick) < static_cast<u64>(FlushIntervalNs)) {
+            return;
+        }
+        Flush();
     }
 
     /* Up to max bytes as hex, for a line of the log. out must hold 3 * max + 1. */

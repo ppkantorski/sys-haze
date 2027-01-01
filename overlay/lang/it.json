@@ -1,0 +1,22 @@
+{
+	"Module": "Modulo",
+	"Enable": "Attiva",
+	"Start at Boot": "Avvia all'accensione",
+	"Start at Boot could not be changed.": "Impossibile cambiare Avvia all'accensione.",
+	"sys-haze is not installed.": "sys-haze non è installato.",
+	"Transfers": "Trasferimenti",
+	"Not Connected": "Non connesso",
+	"Connected": "Connesso",
+	"Upload Buffer": "Buffer di invio",
+	"Notifications": "Notifiche",
+	"Notifications Enabled": "Notifiche attivate",
+	"Exclude Metadata": "Escludi metadati",
+	"Diagnostics": "Diagnostica",
+	"Transfer Log": "Registro trasferimenti",
+	"The log could not be changed.": "Impossibile cambiare il registro.",
+	"Delete Log": "Elimina registro",
+	"None": "Nessuno",
+	"The log is in use: turn the log off and reconnect first.": "Registro in uso: disattivalo e riconnetti.",
+	"sys-haze could not be started.": "Impossibile avviare sys-haze.",
+	"sys-haze could not be stopped.": "Impossibile arrestare sys-haze."
+}

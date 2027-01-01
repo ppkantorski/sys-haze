@@ -155,20 +155,62 @@ namespace haze {
 
             /* NOTE: out_string must contain room for 256 bytes. */
             /* The result will be null-terminated on successful completion. */
-            Result ReadString(char *out_string) {
+            /* Reads a PTP string (UTF-16LE on the wire) into out_string as UTF-8.
+             * Worst case is 3 UTF-8 bytes per UTF-16 unit, so a buffer of
+             * PtpStringMaxLength * 3 + 1 bytes always fits. */
+            Result ReadString(char *out_string, size_t capacity = PtpStringMaxLength * 3 + 1) {
                 u8 len;
                 R_TRY(this->Read(std::addressof(len)));
 
-                /* Read characters one by one. */
+                size_t pos = 0;
+                bool done = false;
+                u32 high = 0;
+
+                /* Appends one code point as UTF-8, dropping it if it would not fit. */
+                auto emit = [&](u32 cp) {
+                    u8 tmp[4];
+                    size_t n;
+                    if (cp < 0x80)         { tmp[0] = static_cast<u8>(cp); n = 1; }
+                    else if (cp < 0x800)   { tmp[0] = static_cast<u8>(0xC0 | (cp >> 6));  tmp[1] = static_cast<u8>(0x80 | (cp & 0x3F)); n = 2; }
+                    else if (cp < 0x10000) { tmp[0] = static_cast<u8>(0xE0 | (cp >> 12)); tmp[1] = static_cast<u8>(0x80 | ((cp >> 6) & 0x3F)); tmp[2] = static_cast<u8>(0x80 | (cp & 0x3F)); n = 3; }
+                    else                   { tmp[0] = static_cast<u8>(0xF0 | (cp >> 18)); tmp[1] = static_cast<u8>(0x80 | ((cp >> 12) & 0x3F)); tmp[2] = static_cast<u8>(0x80 | ((cp >> 6) & 0x3F)); tmp[3] = static_cast<u8>(0x80 | (cp & 0x3F)); n = 4; }
+
+                    if (pos + n + 1 > capacity) { return; }
+                    for (size_t k = 0; k < n; k++) { out_string[pos++] = static_cast<char>(tmp[k]); }
+                };
+
+                /* Read every UTF-16 unit (always consuming the whole string from the wire). */
                 for (size_t i = 0; i < len; i++) {
                     u16 chr;
                     R_TRY(this->Read(std::addressof(chr)));
 
-                    *out_string++ = static_cast<char>(chr);
+                    if (done) { continue; }
+
+                    if (high != 0) {
+                        if (chr >= 0xDC00 && chr <= 0xDFFF) {
+                            emit(0x10000 + ((high - 0xD800) << 10) + (chr - 0xDC00));
+                            high = 0;
+                            continue;
+                        }
+                        emit(0xFFFD);   /* unpaired high surrogate */
+                        high = 0;
+                    }
+
+                    if (chr >= 0xD800 && chr <= 0xDBFF) {
+                        high = chr;
+                    } else if (chr >= 0xDC00 && chr <= 0xDFFF) {
+                        emit(0xFFFD);   /* unpaired low surrogate */
+                    } else if (chr == 0) {
+                        done = true;    /* the string's null terminator */
+                    } else {
+                        emit(chr);
+                    }
                 }
 
+                if (high != 0 && !done) { emit(0xFFFD); }
+
                 /* Write null terminator. */
-                *out_string++ = '\x00';
+                if (capacity > 0) { out_string[pos] = '\x00'; }
 
                 R_SUCCEED();
             }

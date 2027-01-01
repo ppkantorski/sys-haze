@@ -1,0 +1,22 @@
+{
+	"Module": "Módulo",
+	"Enable": "Activar",
+	"Start at Boot": "Iniciar al arrancar",
+	"Start at Boot could not be changed.": "No se pudo cambiar Iniciar al arrancar.",
+	"sys-haze is not installed.": "sys-haze no está instalado.",
+	"Transfers": "Transferencias",
+	"Not Connected": "Desconectado",
+	"Connected": "Conectado",
+	"Upload Buffer": "Búfer de subida",
+	"Notifications": "Notificaciones",
+	"Notifications Enabled": "Notificaciones activadas",
+	"Exclude Metadata": "Excluir metadatos",
+	"Diagnostics": "Diagnóstico",
+	"Transfer Log": "Registro de transferencias",
+	"The log could not be changed.": "No se pudo cambiar el registro.",
+	"Delete Log": "Borrar registro",
+	"None": "Ninguno",
+	"The log is in use: turn the log off and reconnect first.": "El registro está en uso: desactívalo y vuelve a conectar.",
+	"sys-haze could not be started.": "No se pudo iniciar sys-haze.",
+	"sys-haze could not be stopped.": "No se pudo detener sys-haze."
+}

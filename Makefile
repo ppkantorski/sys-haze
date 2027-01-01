@@ -1,9 +1,10 @@
 #---------------------------------------------------------------------------------
 # sys-haze: Haze, Atmosphere's MTP responder, as a background module.
 #
-#   make / make nx      the Switch 1 sysmodule (sys-haze.nsp, from sys-haze.json), laid out
-#                       in out/ as it goes on the SD card
-#   make ounce          the Switch 2 kaiHEN plugin (sys-haze.nso, libounce), laid out in out/
+#   make / make nx      the Switch 1 sysmodule (sys-haze.nsp, from sys-haze.json) and its
+#                       overlay, laid out in out/ as they go on the SD card
+#   make ounce          the Switch 2 kaiHEN plugin (sys-haze.nso, libounce) and the overlay
+#                       (libultrahand's Switch 2 build), laid out in out/
 #   make dist           out/ zipped as sys-haze-nx.zip (make ounce dist: sys-haze-ounce.zip)
 #   make sdout          the same as make dist
 #   make clean          both consoles (make nx clean / make ounce clean: just that one)
@@ -11,8 +12,11 @@
 # Install: copy the contents of out/ to the SD card:
 #   Switch 1: out/atmosphere/contents/0000000000000123/exefs.nsp, toolbox.json,
 #             flags/boot2.flag
-#   Switch 2: out/kaihen/plugins/sys-haze.nso   (kaiHEN starts it at boot, after HEN;
-#             no NPDM: kaiHEN packages it with the migration module's policy)
+#   Switch 2: out/kaihen/plugins/sys-haze/sys-haze.nso (kaiHEN starts it at boot, after
+#             HEN; no toolbox.json, so an update keeps the user's Start at Boot setting; no
+#             NPDM: kaiHEN packages it with the migration module's policy)
+#   Both:     out/switch/.overlays/sys-haze-overlay.ovl (overlay/, the same version),
+#             out/config/sys-haze/lang/*.json
 #
 # nx / ounce also pick the console for dist, sdout and clean (a plain make clean cleans both). The two build in their
 # own folders (build, build_switch2) but write the same file names, so build one console
@@ -43,9 +47,21 @@ else
 include $(DEVKITPRO)/libnx/switch_rules
 endif
 
-# The version: in toolbox.json (Switch 1), and in the plugin's module header (Switch 2:
-# ovl-sysmodules shows it; main.cpp)
-VERSION := $(shell sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' $(TOPDIR)/toolbox.json)
+# The version, set only here: it goes into the plugin's module header (Switch 2:
+# ovl-sysmodules shows it; main.cpp) and into toolbox.json (Switch 1)
+APP_VERSION := 1.0.3
+
+# toolbox.json carries the Switch 1 version: the build keeps it in step with APP_VERSION, and
+# rewrites it only when they differ. The version must be letters, digits and . _ + -
+ifeq ($(shell printf '%s' '$(APP_VERSION)' | grep -Ex '[0-9A-Za-z._+-]+'),)
+$(error APP_VERSION must be set, using only letters, digits and . _ + -)
+endif
+ifneq ($(wildcard toolbox.json),)
+TOOLBOX_VERSION_SYNC := $(shell grep -q '"version"[[:space:]]*:[[:space:]]*"$(subst .,\.,$(APP_VERSION))"' toolbox.json || \
+    { sed 's/\("version"[[:space:]]*:[[:space:]]*"\)[^"]*"/\1$(APP_VERSION)"/' toolbox.json > toolbox.json.tmp && \
+       mv toolbox.json.tmp toolbox.json && echo "toolbox.json version set to $(APP_VERSION)"; })
+$(if $(TOOLBOX_VERSION_SYNC),$(info $(TOOLBOX_VERSION_SYNC)))
+endif
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -97,7 +113,7 @@ endif
 CFLAGS	:=	-Wall -O2 -ffunction-sections -fdata-sections \
 			$(ARCH) $(DEFINES)
 
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DHAZE_VERSION="\"$(VERSION)\""
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DHAZE_VERSION="\"$(APP_VERSION)\""
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++23
 
@@ -106,11 +122,11 @@ ifeq ($(SWITCH2),1)
 LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
 # The plugin runtime, and libounce without mimalloc (see <kaihen/plugin.h>). It needs
 # pluginServiceAcceptExit (HEN protocol 14): taken from the kaiHEN tree beside this folder
-# once it is built (make in kaihen-semver-sean), else from the devkit.
-KAIHEN_LIB ?= $(abspath $(TOPDIR)/../kaihen-semver-sean/libkaihen)
+# once it is built (make in kaihen-pr84-multicore), else from the devkit.
+KAIHEN_LIB ?= $(abspath $(TOPDIR)/../kaihen-pr84-multicore/libkaihen)
 ifneq ($(wildcard $(KAIHEN_LIB)/build/libkaihen_plugin.a),)
-CFLAGS	:=	-I$(KAIHEN_LIB)/include $(CFLAGS)
-CXXFLAGS	:=	-I$(KAIHEN_LIB)/include $(CXXFLAGS)
+# (CPPFLAGS comes first in the rules, with the devkit's own <kaihen/plugin.h>)
+CPPFLAGS	:=	-I$(KAIHEN_LIB)/include $(CPPFLAGS)
 LDFLAGS	+=	-L$(KAIHEN_LIB)/build
 endif
 LIBS	:= -lkaihen_plugin -lounce_core -lm
@@ -241,13 +257,29 @@ endif
 
 OUT_TID := out/atmosphere/contents/0000000000000123
 DIST_ZIP := $(TARGET)-$(if $(filter 1,$(SWITCH2)),ounce,nx).zip
+CONSOLE  := $(if $(filter 1,$(SWITCH2)),ounce,nx)
+
+# The overlay is its own libultrahand project (overlay/Makefile). What this Makefile exports
+# for the module's build (TOPDIR, APP_JSON, OUTPUT, ...) is kept out of its environment;
+# SWITCH2 goes in, and picks the console.
+OVERLAY_ENV  := env -u TOPDIR -u APP_JSON -u APP_ICON -u OUTPUT -u VPATH -u DEPSDIR -u LD \
+                    -u OFILES -u OFILES_BIN -u OFILES_SRC -u HFILES_BIN -u INCLUDE -u LIBPATHS \
+                    -u NROFLAGS -u NACPFLAGS -u ROMFS_DEPS
+OVERLAY_MAKE := $(OVERLAY_ENV) $(MAKE) --no-print-directory -C overlay
+
+.PHONY: overlay
+overlay:
+	@$(OVERLAY_MAKE) ovl SWITCH2=$(SWITCH2)
 
 #---------------------------------------------------------------------------------
-all: $(ROMFS_TARGETS) | $(BUILD)
+all: $(ROMFS_TARGETS) | $(BUILD) overlay
 	@rm -rf out/
+	@mkdir -p out/switch/.overlays out/config/sys-haze/lang
+	@cp overlay/sys-haze-overlay.ovl out/switch/.overlays/sys-haze-overlay.ovl
+	@for f in overlay/lang/*.json; do case "$$(basename "$$f")" in ._*) ;; *) cp "$$f" out/config/sys-haze/lang/ ;; esac; done
 ifeq ($(SWITCH2),1)
-	@mkdir -p out/kaihen/plugins
-	@cp $(CURDIR)/$(TARGET).nso out/kaihen/plugins/$(TARGET).nso
+	@mkdir -p out/kaihen/plugins/$(TARGET)
+	@cp $(CURDIR)/$(TARGET).nso out/kaihen/plugins/$(TARGET)/$(TARGET).nso
 else
 	@mkdir -p $(OUT_TID)/flags
 	@touch $(OUT_TID)/flags/boot2.flag
@@ -313,6 +345,11 @@ endif
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
+ifeq ($(filter nx ounce,$(MAKECMDGOALS)),)
+	@$(OVERLAY_MAKE) clean
+else
+	@$(OVERLAY_MAKE) $(CONSOLE) clean
+endif
 ifeq ($(filter nx ounce,$(MAKECMDGOALS)),)
 	@rm -fr build build_switch2 $(TARGET).nsp $(TARGET).nso $(TARGET).npdm $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 else ifeq ($(SWITCH2),1)

@@ -42,6 +42,8 @@ namespace haze {
         m_fs.Initialize(reactor, fsdevGetDeviceFileSystem("sdmc"));
 
         mtplog::Open();
+        settings::Load();
+        notify::EnsureIcon();
         const Result rc = m_usb_server.Initialize(std::addressof(MtpInterfaceInfo), SwitchMtpIdVendor, SwitchMtpIdProduct, reactor);
         HAZE_LOG("usb interface set up: %s", mtplog::ResultText(rc.GetValue()).text);
         mtplog::Flush();
@@ -99,14 +101,15 @@ namespace haze {
             }
 
             if (*p == '[') {
-                /* Section header — start a new pending entry. */
+                /* Section header — start a new pending entry. The [sys-haze] section holds
+                 * settings (settings.cpp), not a partition. */
                 const char *end = std::strchr(p + 1, ']');
                 if (end != nullptr) {
                     const size_t name_len = static_cast<size_t>(end - (p + 1));
                     const size_t copy_len = std::min(name_len, sizeof(pending_name) - 1);
                     std::strncpy(pending_name, p + 1, copy_len);
                     pending_name[copy_len] = '\0';
-                    have_section = true;
+                    have_section = ::strcasecmp(pending_name, settings::SectionName) != 0;
                 }
             } else if (have_section && m_custom_partition_count < MaxCustomPartitions) {
                 /* Key=Value line. */
@@ -235,6 +238,14 @@ namespace haze {
     }
 
     Result PtpResponder::HandleRequest() {
+        /* Whatever the outcome, the host was active just now: no poll before it has been quiet a while. */
+        ON_SCOPE_EXIT {
+            const u64 quiet_until = armGetSystemTick() + armNsToTicks(HostQuietNs);
+            if (m_next_poll_tick < quiet_until) {
+                m_next_poll_tick = quiet_until;
+            }
+        };
+
         ON_RESULT_FAILURE {
             /* For general failure modes, the failure is unrecoverable. Close the session. */
             this->ForceCloseSession();
@@ -345,6 +356,7 @@ namespace haze {
             case PtpOperationCode_MtpGetObjectPropValue:      R_RETURN(this->GetObjectPropValue(dp));      break;
             case PtpOperationCode_MtpSetObjectPropValue:      R_RETURN(this->SetObjectPropValue(dp));      break;
             case PtpOperationCode_MtpGetObjPropList:          R_RETURN(this->GetObjectPropList(dp));       break;
+            case PtpOperationCode_MtpSendObjectPropList:      R_RETURN(this->SendObjectPropList(dp));      break;
             case PtpOperationCode_AndroidGetPartialObject64:  R_RETURN(this->GetPartialObject64(dp));      break;
             case PtpOperationCode_AndroidSendPartialObject:   R_RETURN(this->SendPartialObject(dp));       break;
             case PtpOperationCode_AndroidTruncateObject:      R_RETURN(this->TruncateObject(dp));          break;
@@ -355,7 +367,9 @@ namespace haze {
     }
 
     void PtpResponder::ForceCloseSession() {
+        notify::EndBatch();
         if (m_session_open) {
+            this->DeleteDiscarded(true);   /* (the host is gone: no need to wait) */
             m_session_open = false;
             m_object_database.Finalize();
             this->ClearPendingEvents();

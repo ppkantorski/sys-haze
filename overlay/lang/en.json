@@ -1,0 +1,22 @@
+{
+	"Module": "Module",
+	"Enable": "Enable",
+	"Start at Boot": "Start at Boot",
+	"Start at Boot could not be changed.": "Start at Boot could not be changed.",
+	"sys-haze is not installed.": "sys-haze is not installed.",
+	"Transfers": "Transfers",
+	"Not Connected": "Not Connected",
+	"Connected": "Connected",
+	"Upload Buffer": "Upload Buffer",
+	"Notifications": "Notifications",
+	"Notifications Enabled": "Notifications Enabled",
+	"Exclude Metadata": "Exclude Metadata",
+	"Diagnostics": "Diagnostics",
+	"Transfer Log": "Transfer Log",
+	"The log could not be changed.": "The log could not be changed.",
+	"Delete Log": "Delete Log",
+	"None": "None",
+	"The log is in use: turn the log off and reconnect first.": "The log is in use: turn the log off and reconnect first.",
+	"sys-haze could not be started.": "sys-haze could not be started.",
+	"sys-haze could not be stopped.": "sys-haze could not be stopped."
+}

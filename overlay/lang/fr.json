@@ -1,0 +1,22 @@
+{
+	"Module": "Module",
+	"Enable": "Activer",
+	"Start at Boot": "Lancer au démarrage",
+	"Start at Boot could not be changed.": "Impossible de modifier Lancer au démarrage.",
+	"sys-haze is not installed.": "sys-haze n'est pas installé.",
+	"Transfers": "Transferts",
+	"Not Connected": "Non connecté",
+	"Connected": "Connecté",
+	"Upload Buffer": "Tampon d'envoi",
+	"Notifications": "Notifications",
+	"Notifications Enabled": "Notifications activées",
+	"Exclude Metadata": "Exclure les métadonnées",
+	"Diagnostics": "Diagnostic",
+	"Transfer Log": "Journal des transferts",
+	"The log could not be changed.": "Impossible de modifier le journal.",
+	"Delete Log": "Supprimer le journal",
+	"None": "Aucun",
+	"The log is in use: turn the log off and reconnect first.": "Journal en cours d'utilisation : désactivez-le et reconnectez.",
+	"sys-haze could not be started.": "Impossible de démarrer sys-haze.",
+	"sys-haze could not be stopped.": "Impossible d'arrêter sys-haze."
+}

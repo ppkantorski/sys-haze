@@ -1,0 +1,22 @@
+{
+	"Module": "Модуль",
+	"Enable": "Включить",
+	"Start at Boot": "Запуск при загрузке",
+	"Start at Boot could not be changed.": "Не удалось изменить запуск при загрузке.",
+	"sys-haze is not installed.": "sys-haze не установлен.",
+	"Transfers": "Передача",
+	"Not Connected": "Не подключено",
+	"Connected": "Подключено",
+	"Upload Buffer": "Буфер загрузки",
+	"Notifications": "Уведомления",
+	"Notifications Enabled": "Уведомления включены",
+	"Exclude Metadata": "Исключать метаданные",
+	"Diagnostics": "Диагностика",
+	"Transfer Log": "Журнал передачи",
+	"The log could not be changed.": "Не удалось изменить журнал.",
+	"Delete Log": "Удалить журнал",
+	"None": "Нет",
+	"The log is in use: turn the log off and reconnect first.": "Журнал занят: выключите его и переподключитесь.",
+	"sys-haze could not be started.": "Не удалось запустить sys-haze.",
+	"sys-haze could not be stopped.": "Не удалось остановить sys-haze."
+}

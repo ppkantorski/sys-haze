@@ -20,8 +20,10 @@
 #include <haze/device_properties.hpp>
 #include <haze/event_reactor.hpp>
 #include <haze/file_system_proxy.hpp>
+#include <haze/notifier.hpp>
 #include <haze/ptp.hpp>
 #include <haze/ptp_object_database.hpp>
 #include <haze/ptp_object_heap.hpp>
 #include <haze/ptp_responder.hpp>
+#include <haze/settings.hpp>
 #include <haze/usb_session.hpp>

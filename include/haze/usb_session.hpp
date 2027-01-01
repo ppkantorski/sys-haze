@@ -39,9 +39,11 @@ namespace haze {
             Result Initialize(const UsbCommsInterfaceInfo *info, u16 id_vendor, u16 id_product);
             void Finalize();
 
+            UsbState GetState() const;
             bool GetConfigured() const;
             Event *GetCompletionEvent(UsbSessionEndpoint ep) const;
             Result TransferAsync(UsbSessionEndpoint ep, void *buffer, u32 size, u32 *out_urb_id);
+            Result CancelTransfers(UsbSessionEndpoint ep);
             Result GetTransferResult(UsbSessionEndpoint ep, u32 urb_id, u32 *out_transferred_size);
     };
 

@@ -193,7 +193,7 @@ namespace haze {
                     {
                         /* For storage roots, return the configured display name. */
                         if (object_id == StorageId_SdmcFs) {
-                            R_TRY(db.AddString("!SD Card"));
+                            R_TRY(db.AddString("SD Card"));
                         } else if (const auto *part = this->FindCustomPartitionById(object_id); part != nullptr) {
                             R_TRY(db.AddString(part->name));
                         } else {
@@ -351,7 +351,7 @@ namespace haze {
                             R_TRY(db.Add(PtpDataTypeCode_String));
                             /* For storage roots, return the configured display name. */
                             if (object_id == StorageId_SdmcFs) {
-                                R_TRY(db.AddString("!SD Card"));
+                                R_TRY(db.AddString("SD Card"));
                             } else if (const auto *part = this->FindCustomPartitionById(object_id); part != nullptr) {
                                 R_TRY(db.AddString(part->name));
                             } else {
@@ -457,6 +457,7 @@ namespace haze {
                 R_TRY(m_fs.RenameFile(obj->GetName(), newobj->GetName()));
             }
         }
+        notify::OnRenamed(obj->GetName(), newobj->GetName());
 
         /* Carry over change-tracking state. */
         newobj->m_is_dir  = obj->m_is_dir;
@@ -471,6 +472,106 @@ namespace haze {
 
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
+    }
+
+    namespace {
+
+        /* Reads past one value of an object property list: its type's size, an array's count
+         * and elements, or a string's length and UTF-16 units. */
+        Result SkipPropertyValue(PtpDataParser &dp, u16 type) {
+            u32 element = 0;
+            switch (type & ~PtpDataTypeCode_ArrayMask) {
+                case PtpDataTypeCode_S8:   case PtpDataTypeCode_U8:   element = 1;  break;
+                case PtpDataTypeCode_S16:  case PtpDataTypeCode_U16:  element = 2;  break;
+                case PtpDataTypeCode_S32:  case PtpDataTypeCode_U32:  element = 4;  break;
+                case PtpDataTypeCode_S64:  case PtpDataTypeCode_U64:  element = 8;  break;
+                case PtpDataTypeCode_S128: case PtpDataTypeCode_U128: element = 16; break;
+                default: break;
+            }
+
+            u64 skip;
+            if (type == PtpDataTypeCode_String) {
+                u8 length;
+                R_TRY(dp.Read(std::addressof(length)));
+                skip = static_cast<u64>(length) * 2;
+            } else if (element != 0 && type <= PtpDataTypeCode_U128) {
+                skip = element;
+            } else if (element != 0 && (type & PtpDataTypeCode_ArrayMask) != 0 && (type & ~PtpDataTypeCode_ArrayMask) <= PtpDataTypeCode_U128) {
+                u32 count;
+                R_TRY(dp.Read(std::addressof(count)));
+                skip = static_cast<u64>(count) * element;
+            } else {
+                R_THROW(haze::ResultInvalidArgument());
+            }
+
+            u8 scratch[64];
+            while (skip != 0) {
+                const u32 n = static_cast<u32>(std::min<u64>(skip, sizeof(scratch)));
+                u32 read;
+                R_TRY(dp.ReadBuffer(scratch, n, std::addressof(read)));
+                skip -= n;
+            }
+            R_SUCCEED();
+        }
+
+    }
+
+    /* MTP's SendObjectInfo with the size in 64 bits (parameters 4 and 5): hosts that support
+     * it (libmtp, Windows) use it when the device lists it, so a file of 4 GiB or more arrives
+     * with its size known. The data is an object property list; only its file name is used. */
+    Result PtpResponder::SendObjectPropList(PtpDataParser &rdp) {
+        u32 storage_id, parent_object, format, size_high, size_low;
+        R_TRY(rdp.Read(std::addressof(storage_id)));
+        R_TRY(rdp.Read(std::addressof(parent_object)));
+        R_TRY(rdp.Read(std::addressof(format)));
+        R_TRY(rdp.Read(std::addressof(size_high)));
+        R_TRY(rdp.Read(std::addressof(size_low)));
+        R_TRY(rdp.Finalize());
+
+        PtpDataParser dp(m_buffers->usb_bulk_read_buffer, std::addressof(m_usb_server));
+
+        /* Ensure we have a data header. */
+        PtpUsbBulkContainer data_header;
+        R_TRY(dp.Read(std::addressof(data_header)));
+        R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,  haze::ResultUnknownRequestType());
+        R_UNLESS(data_header.code == m_request_header.code,         haze::ResultOperationNotSupported());
+        R_UNLESS(data_header.trans_id == m_request_header.trans_id, haze::ResultOperationNotSupported());
+        dp.SetContainerLength(data_header.length);
+
+        /* Each element: object handle (0 here), property code, data type, value. */
+        u32 count;
+        R_TRY(dp.Read(std::addressof(count)));
+        bool named = false;
+        for (u32 i = 0; i < count; i++) {
+            u32 handle;
+            u16 property, type;
+            R_TRY(dp.Read(std::addressof(handle)));
+            R_TRY(dp.Read(std::addressof(property)));
+            R_TRY(dp.Read(std::addressof(type)));
+            if (property == PtpObjectPropertyCode_ObjectFileName && type == PtpDataTypeCode_String) {
+                R_TRY(dp.ReadString(m_buffers->filename_string_buffer));
+                named = true;
+            } else {
+                R_TRY(SkipPropertyValue(dp, type));
+            }
+        }
+        R_TRY(dp.Finalize());
+
+        const u64 size = (static_cast<u64>(size_high) << 32) | size_low;
+        HAZE_LOG("  SendObjectPropList: \"%s\", format 0x%04x, size %llu, parent 0x%08x, %u properties",
+                 named ? m_buffers->filename_string_buffer : "", format, static_cast<unsigned long long>(size), parent_object, count);
+        R_UNLESS(named, haze::ResultInvalidArgument());
+        R_UNLESS(m_buffers->filename_string_buffer[0] != '\0', haze::ResultInvalidArgument());
+
+        /* The root: 0 or 0xFFFFFFFF, as hosts send it; no storage given: the SD card. */
+        if (parent_object == 0) {
+            parent_object = PtpGetObjectHandles_RootParent;
+        }
+        if (storage_id == 0) {
+            storage_id = StorageId_SdmcFs;
+        }
+
+        R_RETURN(this->CreateSendObject(storage_id, parent_object, static_cast<PtpObjectFormatCode>(format), size));
     }
 
 }

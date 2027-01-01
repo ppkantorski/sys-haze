@@ -1,0 +1,22 @@
+{
+	"Module": "模块",
+	"Enable": "启用",
+	"Start at Boot": "开机启动",
+	"Start at Boot could not be changed.": "无法更改开机启动。",
+	"sys-haze is not installed.": "未安装 sys-haze。",
+	"Transfers": "传输",
+	"Not Connected": "未连接",
+	"Connected": "已连接",
+	"Upload Buffer": "上传缓冲区",
+	"Notifications": "通知",
+	"Notifications Enabled": "通知已启用",
+	"Exclude Metadata": "排除元数据",
+	"Diagnostics": "诊断",
+	"Transfer Log": "传输日志",
+	"The log could not be changed.": "无法更改日志。",
+	"Delete Log": "删除日志",
+	"None": "无",
+	"The log is in use: turn the log off and reconnect first.": "日志正在使用：请先关闭日志并重新连接。",
+	"sys-haze could not be started.": "无法启动 sys-haze。",
+	"sys-haze could not be stopped.": "无法停止 sys-haze。"
+}

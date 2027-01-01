@@ -141,6 +141,56 @@ namespace haze {
                 R_SUCCEED();
             }
 
+            /* UTF-8 strings (file names from the SD card) are sent as UTF-16LE. */
+            Result AddString(const char *str) {
+                constexpr size_t MaxUnits = PtpStringMaxLength - 1;
+                u16 units[MaxUnits];
+                size_t n = 0;
+
+                const u8 *p = reinterpret_cast<const u8 *>(str);
+                while (*p != 0 && n < MaxUnits) {
+                    u32 cp = 0xFFFD;
+                    size_t used = 1;
+                    const u8 c = p[0];
+
+                    if (c < 0x80) {
+                        cp = c;
+                    } else if (c >= 0xC2 && c <= 0xDF && (p[1] & 0xC0) == 0x80) {
+                        cp = ((c & 0x1Fu) << 6) | (p[1] & 0x3Fu);
+                        used = 2;
+                    } else if ((c & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+                        const u32 v = ((c & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+                        if (v >= 0x800 && !(v >= 0xD800 && v <= 0xDFFF)) { cp = v; used = 3; }
+                    } else if ((c & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+                        const u32 v = ((c & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) | ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+                        if (v >= 0x10000 && v <= 0x10FFFF) { cp = v; used = 4; }
+                    }
+
+                    if (cp >= 0x10000) {
+                        if (n + 2 > MaxUnits) { break; }   /* never split a surrogate pair */
+                        const u32 v = cp - 0x10000;
+                        units[n++] = static_cast<u16>(0xD800 + (v >> 10));
+                        units[n++] = static_cast<u16>(0xDC00 + (v & 0x3FF));
+                    } else {
+                        units[n++] = static_cast<u16>(cp);
+                    }
+                    p += used;
+                }
+
+                if (n > 0) {
+                    /* Length is padded by null terminator for non-empty strings. */
+                    R_TRY(this->Add<u8>(static_cast<u8>(n + 1)));
+                    for (size_t i = 0; i < n; i++) {
+                        R_TRY(this->Add<u16>(units[i]));
+                    }
+                    R_TRY(this->Add<u16>(0));
+                } else {
+                    R_TRY(this->Add<u8>(0));
+                }
+
+                R_SUCCEED();
+            }
+
             template <typename T>
             Result AddString(const T *str) {
                 /* Use one less than the maximum string length for maximum length with null terminator. */

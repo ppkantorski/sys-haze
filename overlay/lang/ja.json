@@ -1,0 +1,22 @@
+{
+	"Module": "モジュール",
+	"Enable": "有効化",
+	"Start at Boot": "起動時に開始",
+	"Start at Boot could not be changed.": "起動時に開始を変更できませんでした。",
+	"sys-haze is not installed.": "sys-hazeがインストールされていません。",
+	"Transfers": "転送",
+	"Not Connected": "未接続",
+	"Connected": "接続済み",
+	"Upload Buffer": "アップロードバッファ",
+	"Notifications": "通知",
+	"Notifications Enabled": "通知を有効にしました",
+	"Exclude Metadata": "メタデータを除外",
+	"Diagnostics": "診断",
+	"Transfer Log": "転送ログ",
+	"The log could not be changed.": "ログを変更できませんでした。",
+	"Delete Log": "ログを削除",
+	"None": "なし",
+	"The log is in use: turn the log off and reconnect first.": "ログは使用中です: ログをオフにして再接続してください。",
+	"sys-haze could not be started.": "sys-hazeを開始できませんでした。",
+	"sys-haze could not be stopped.": "sys-hazeを停止できませんでした。"
+}

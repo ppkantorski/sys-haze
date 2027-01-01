@@ -18,6 +18,7 @@
 
 #if defined(__SWITCH2__)
 #include <kaihen/plugin.h>
+#include "plugin_cores.h"
 
 /* The module name header (the block at the start of the read-only segment, which the linker
  * otherwise writes from the file name), with the version after it: the name stays "sys-haze"
@@ -49,7 +50,7 @@ u32 __nx_fs_num_sessions = 1;
 extern "C" {
 
 #if defined(__SWITCH2__)
-    /* Switch 2: a kaiHEN plugin (sdmc:/kaihen/plugins/sys-haze.nso), started by kaiHEN's
+    /* Switch 2: a kaiHEN plugin (sdmc:/kaihen/plugins/sys-haze/sys-haze.nso), started by kaiHEN's
      * bootstrap after HEN. It has no services until pluginRuntimeInitializeWithService()
      * (main), so startup is there, not in __appInit. The heap: the smallest the kernel
      * gives (2 MiB), which holds the object heap (256 KiB) and everything else. */
@@ -124,7 +125,9 @@ namespace {
 
 }
 
-int main(int argc, char **argv) {
+static int pluginMain(void *) {
+    pluginLeaveGameCores();
+
     /* The SM session and FS root from kaiHEN's bootstrap. The bootstrap waits 5 s for ready. */
     Handle ready = INVALID_HANDLE, control = INVALID_HANDLE;
     Result rc = pluginRuntimeInitializeWithService(std::addressof(ready), std::addressof(control));
@@ -163,6 +166,12 @@ int main(int argc, char **argv) {
     pluginServiceStop(std::addressof(service));
     pluginRuntimeExit();
     return 0;
+}
+
+/* A multi-core plugin starts on an 8 KiB main thread stack (bsdsocket's): the plugin runs on a
+ * larger one, on the system's cores. (A direct call where the stack is large enough.) */
+int main(int, char **) {
+    return pluginRunWithStack(pluginMain, nullptr, KAIHEN_PLUGIN_DEFAULT_STACK_SIZE);
 }
 #else
 int main(int argc, char **argv) {

@@ -1,0 +1,22 @@
+{
+	"Module": "모듈",
+	"Enable": "활성화",
+	"Start at Boot": "부팅 시 시작",
+	"Start at Boot could not be changed.": "부팅 시 시작을 변경할 수 없습니다.",
+	"sys-haze is not installed.": "sys-haze가 설치되어 있지 않습니다.",
+	"Transfers": "전송",
+	"Not Connected": "연결 안 됨",
+	"Connected": "연결됨",
+	"Upload Buffer": "업로드 버퍼",
+	"Notifications": "알림",
+	"Notifications Enabled": "알림이 켜졌습니다",
+	"Exclude Metadata": "메타데이터 제외",
+	"Diagnostics": "진단",
+	"Transfer Log": "전송 로그",
+	"The log could not be changed.": "로그를 변경할 수 없습니다.",
+	"Delete Log": "로그 삭제",
+	"None": "없음",
+	"The log is in use: turn the log off and reconnect first.": "로그 사용 중: 로그를 끄고 다시 연결하세요.",
+	"sys-haze could not be started.": "sys-haze를 시작할 수 없습니다.",
+	"sys-haze could not be stopped.": "sys-haze를 중지할 수 없습니다."
+}

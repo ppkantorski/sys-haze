@@ -1,0 +1,22 @@
+{
+	"Module": "Модуль",
+	"Enable": "Увімкнути",
+	"Start at Boot": "Запуск під час завантаження",
+	"Start at Boot could not be changed.": "Не вдалося змінити запуск під час завантаження.",
+	"sys-haze is not installed.": "sys-haze не встановлено.",
+	"Transfers": "Передавання",
+	"Not Connected": "Не підключено",
+	"Connected": "Підключено",
+	"Upload Buffer": "Буфер завантаження",
+	"Notifications": "Сповіщення",
+	"Notifications Enabled": "Сповіщення увімкнено",
+	"Exclude Metadata": "Виключати метадані",
+	"Diagnostics": "Діагностика",
+	"Transfer Log": "Журнал передавання",
+	"The log could not be changed.": "Не вдалося змінити журнал.",
+	"Delete Log": "Видалити журнал",
+	"None": "Немає",
+	"The log is in use: turn the log off and reconnect first.": "Журнал зайнятий: вимкніть його й перепідключіться.",
+	"sys-haze could not be started.": "Не вдалося запустити sys-haze.",
+	"sys-haze could not be stopped.": "Не вдалося зупинити sys-haze."
+}

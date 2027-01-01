@@ -16,6 +16,7 @@
 #include <haze.hpp>
 #include <haze/ptp_data_builder.hpp>
 #include <haze/ptp_data_parser.hpp>
+#include <haze/file_read_ahead.hpp>
 #include <haze/overlapped_file_writer.hpp>
 #include <haze/ptp_responder_types.hpp>
 
@@ -55,27 +56,28 @@ namespace haze {
         R_UNLESS(offset <= static_cast<u64>(file_size), haze::ResultInvalidArgument());
         size = static_cast<u32>(std::min<u64>(size, static_cast<u64>(file_size) - offset));
 
+        /* A host reading a file in chunks starts at offset 0: that read counts the file. */
+        const bool first_chunk = offset == 0;
+        notify::OnTransferActivity(notify::Direction::Send);
+        ON_RESULT_FAILURE { notify::CountFailure(); };
+
         /* Send the header and data size. */
         R_TRY(db.AddDataHeader(m_request_header, size));
 
-        /* Begin reading the file, writing data to the builder as we progress. */
+        /* Send the range: the card reads the next part while USB sends this one. */
         s64 size_remaining = size;
-        while (size_remaining > 0) {
-            /* Get the next batch. */
-            u64 bytes_to_read = std::min<s64>(FsBufferSize, size_remaining);
-            u64 bytes_read;
+        {
+            FileReadAhead reader(std::addressof(file), m_buffers->file_system_data_buffer, static_cast<s64>(offset), size);
+            while (true) {
+                const u8 *buffer;
+                u32 bytes_read;
+                R_TRY(reader.Next(std::addressof(buffer), std::addressof(bytes_read)));
+                if (bytes_read == 0) {
+                    break;
+                }
 
-            R_TRY(m_fs.ReadFile(std::addressof(file), offset, m_buffers->file_system_data_buffer, bytes_to_read, FsReadOption_None, std::addressof(bytes_read)));
-
-            size_remaining -= bytes_read;
-            offset += bytes_read;
-
-            /* Write to output. */
-            R_TRY(db.AddBuffer(m_buffers->file_system_data_buffer, bytes_read));
-
-            /* If we read fewer bytes than the batch size, or have read enough data, we're done. */
-            if (bytes_read < FsBufferSize || size_remaining == 0) {
-                break;
+                R_TRY(db.AddBuffer(buffer, bytes_read));
+                size_remaining -= bytes_read;
             }
         }
 
@@ -85,6 +87,10 @@ namespace haze {
         /* Write the success response, with the number of bytes sent (as Android's MTP server
          * answers GetPartialObject64). */
         const u32 bytes_sent = static_cast<u32>(size - size_remaining);
+        if (first_chunk) {
+            notify::CountFile(notify::Direction::Send);
+        }
+        notify::CountBytes(notify::Direction::Send, bytes_sent);
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok, bytes_sent));
     }
 
@@ -133,7 +139,12 @@ namespace haze {
 
         /* Begin writing to the filesystem. */
         s64 size_remaining = size;
-        ON_RESULT_FAILURE { HAZE_LOG("  SendPartialObject stopped with %lld of %u bytes left", static_cast<long long>(size_remaining), size); };
+        notify::OnTransferActivity(notify::Direction::Receive);
+        ON_RESULT_FAILURE {
+            HAZE_LOG("  SendPartialObject stopped with %lld of %u bytes left", static_cast<long long>(size_remaining), size);
+            notify::CountBytes(notify::Direction::Receive, static_cast<u64>(size - size_remaining));
+            notify::CountFailure();
+        };
         {
             OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, static_cast<u64>(size));
 
@@ -172,6 +183,9 @@ namespace haze {
         /* Write the success response, with the number of bytes written: hosts check it against
          * what they sent (Android's MTP server answers SendPartialObject the same way). */
         const u32 bytes_written = static_cast<u32>(size - size_remaining);
+        if (!this->TouchDiscard(object_id)) {
+            notify::CountBytes(notify::Direction::Receive, bytes_written);
+        }
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok, bytes_written));
     }
 
@@ -197,6 +211,7 @@ namespace haze {
         /* Truncate the file. */
         R_TRY(m_fs.SetFileSize(std::addressof(file), size));
         obj->m_size = size;
+        this->TouchDiscard(object_id);
 
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
@@ -225,6 +240,7 @@ namespace haze {
         /* Check if we know about the object. If we don't, it's an error. */
         auto * const obj = m_object_database.GetObjectById(object_id);
         R_UNLESS(obj != nullptr, haze::ResultInvalidObjectId());
+        this->TouchDiscard(object_id);
 
         /* We don't implement transactions, so write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok));

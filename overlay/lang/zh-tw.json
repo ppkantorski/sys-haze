@@ -1,0 +1,22 @@
+{
+	"Module": "模組",
+	"Enable": "啟用",
+	"Start at Boot": "開機啟動",
+	"Start at Boot could not be changed.": "無法變更開機啟動。",
+	"sys-haze is not installed.": "未安裝 sys-haze。",
+	"Transfers": "傳輸",
+	"Not Connected": "未連線",
+	"Connected": "已連線",
+	"Upload Buffer": "上傳緩衝區",
+	"Notifications": "通知",
+	"Notifications Enabled": "通知已啟用",
+	"Exclude Metadata": "排除中繼資料",
+	"Diagnostics": "診斷",
+	"Transfer Log": "傳輸記錄",
+	"The log could not be changed.": "無法變更記錄。",
+	"Delete Log": "刪除記錄",
+	"None": "無",
+	"The log is in use: turn the log off and reconnect first.": "記錄使用中：請先關閉記錄並重新連線。",
+	"sys-haze could not be started.": "無法啟動 sys-haze。",
+	"sys-haze could not be stopped.": "無法停止 sys-haze。"
+}

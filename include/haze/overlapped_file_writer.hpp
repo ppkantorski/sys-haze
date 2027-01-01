@@ -17,15 +17,10 @@
 
 #include <haze/common.hpp>
 #include <haze/ptp_responder_types.hpp>
+#include <haze/borrowed_ring.hpp>
+#include <haze/settings.hpp>
 #include <malloc.h>
-
-#if defined(__SWITCH2__)
-extern "C" {
-    /* libnx's heap request (main.cpp) and newlib's heap end, set by __libnx_initheap. */
-    extern size_t __nx_heap_size;
-    extern char *fake_heap_end;
-}
-#endif
+#include <plugin_cores.h>
 
 namespace haze {
 
@@ -35,20 +30,30 @@ namespace haze {
      * it back. When the card stalls (cluster allocation, the card's own housekeeping) USB goes
      * on filling free slots instead of stopping at once, so a deeper ring hides longer stalls.
      *
-     * Switch 2: the ring is borrowed for the transfer by growing the process heap past what
-     * newlib uses (up to RingMaxSize), and given back when the transfer ends, so the module
-     * still sits at its 2 MiB heap when idle. Slots that are next to each other in the ring
-     * and in the file go to the card as one write (up to MaxWriteSize).
+     * The ring is borrowed for the transfer from the kernel heap (up to upload_buffer_mb, and
+     * never so much that less than memory::ReserveSize of system memory stays free), and given
+     * back when the transfer ends, so the module still sits at its 2 MiB heap when idle.
+     * Switch 2: by growing the process heap past what newlib uses. Switch 1: newlib's heap is
+     * a static array (main.cpp), so the kernel heap is free and the ring is all of it. Slots that are next to each other in the ring
+     * and in the file go to the card as one write (up to MaxWriteSize, and the writer waits for
+     * that much while the transfer goes on).
      * Otherwise, and if the heap cannot grow: the static file_system_data_buffer plus up to two
      * heap slots. With no second slot or no thread, every Submit writes at once, as before. */
     class OverlappedFileWriter {
         private:
-            static constexpr size_t RingMaxSize   = 16_MB;
-            static constexpr size_t RingMinSize   = 2_MB;  /* the kernel's heap granularity */
-            static constexpr size_t MaxWriteSize  = 2_MB;
+            static constexpr size_t RingMaxSize   = static_cast<size_t>(settings::MaxUploadBufferMb) * 1_MB;
+            static constexpr size_t RingMinSize   = memory::BorrowedRing::MinSize;
+            /* The card writes faster in large pieces (log 2026-12-17: ~37 MB/s at 0.5 MiB a write,
+             * ~45 MB/s at 1.1 MiB), so the writer waits for this much before writing, unless the
+             * transfer is ending or the next slot doesn't follow on. */
+            static constexpr size_t MaxWriteSize  = 4_MB;
             static constexpr int MaxHeapSlots     = 2;
             static constexpr int MaxSlots         = RingMaxSize / FsBufferSize;
             static constexpr size_t ThreadStackSize = 16_KB;
+            /* A file of unknown size (4 GiB or more: the host gives no length) is grown this far
+             * ahead of the data, so the card allocates in large steps instead of on every write.
+             * SendObject cuts it back to what arrived. */
+            static constexpr s64 GrowStep = 64_MB;
 
             static_assert(MaxSlots >= 1 + MaxHeapSlots);
 
@@ -59,11 +64,13 @@ namespace haze {
             };
         private:
             FsFile *m_file;
-            Slot m_slots[MaxSlots];
+            /* Kept off the caller's stack (one writer at a time). */
+            static inline Slot s_slot_storage[MaxSlots];
+            Slot *m_slots;
             int m_num_slots;
             int m_max_merge;
             bool m_heap_slots;      /* slots 1.. came from malloc */
-            size_t m_borrowed_size; /* heap grown by this much for the ring */
+            memory::BorrowedRing m_ring;
 
             /* Guarded by m_mutex. */
             Mutex m_mutex;
@@ -72,48 +79,82 @@ namespace haze {
             int m_write_index;  /* next slot the writer writes */
             int m_pending;      /* slots handed over and not yet written */
             bool m_stop;
+            bool m_draining;    /* Finish: write what is left without waiting for a full batch */
             Result m_result;
 
             Thread m_thread;
             bool m_threaded;
+
+            /* Grow-ahead (unknown size only): the file's size as last set. */
+            bool m_grow;
+            s64 m_allocated;
+
+            /* For the transfer log: time on the card, and time USB waited for a free slot. */
+            u64 m_start_tick;
+            u64 m_bytes;
+            u64 m_write_ticks;
+            u64 m_max_write_ticks;
+            u32 m_writes;
+            u64 m_grow_ticks;
+            u32 m_grows;
+            u64 m_wait_ticks;
+            u32 m_waits;
         private:
-#if defined(__SWITCH2__)
-            /* Grows the heap past newlib's end; returns the new space, or nullptr. */
-            u8 *BorrowRing(size_t want) {
-                if (envHasHeapOverride() || __nx_heap_size == 0 || fake_heap_end == nullptr) {
-                    return nullptr;
+            /* One write to the card, growing the file first when it is of unknown size. Called by
+             * the writer thread, or by Submit when serial: never by both. */
+            Result WriteAt(s64 offset, const u8 *buffer, u64 size) {
+                const s64 end = offset + static_cast<s64>(size);
+                if (m_grow && end > m_allocated) {
+                    const u64 grow_start = armGetSystemTick();
+                    s64 target = (end + GrowStep - 1) / GrowStep * GrowStep;
+                    if (target < end + GrowStep / 2) {
+                        target += GrowStep;
+                    }
+                    /* Near a full card the step may not fit when the data still does. */
+                    if (R_FAILED(fsFileSetSize(m_file, target))) {
+                        target = end;
+                        const Result rc = fsFileSetSize(m_file, target);
+                        if (R_FAILED(rc)) {
+                            HAZE_LOG("  growing the file to %lld bytes failed: %s", static_cast<long long>(target), mtplog::ResultText(rc.GetValue()).text);
+                            R_THROW(rc);
+                        }
+                    }
+                    m_allocated = target;
+                    m_grow_ticks += armGetSystemTick() - grow_start;
+                    m_grows++;
                 }
 
-                for (size_t size = want; size >= RingMinSize; size /= 2) {
-                    void *base = nullptr;
-                    if (R_FAILED(svcSetHeapSize(std::addressof(base), __nx_heap_size + size))) {
-                        continue;
-                    }
-
-                    /* The heap grows in place; make sure the new space is right after newlib's. */
-                    if (static_cast<char *>(base) + __nx_heap_size != fake_heap_end) {
-                        svcSetHeapSize(std::addressof(base), __nx_heap_size);
-                        return nullptr;
-                    }
-
-                    m_borrowed_size = size;
-                    return reinterpret_cast<u8 *>(fake_heap_end);
+                const u64 start = armGetSystemTick();
+                const Result rc = fsFileWrite(m_file, offset, buffer, size, FsWriteOption_None);
+                const u64 ticks = armGetSystemTick() - start;
+                m_write_ticks += ticks;
+                m_max_write_ticks = std::max(m_max_write_ticks, ticks);
+                m_writes++;
+                if (R_SUCCEEDED(rc)) {
+                    m_bytes += size;
+                } else {
+                    HAZE_LOG("  file write of %llu bytes at offset %lld failed: %s", static_cast<unsigned long long>(size),
+                             static_cast<long long>(offset), mtplog::ResultText(rc.GetValue()).text);
                 }
-
-                return nullptr;
+                R_RETURN(rc);
             }
 
-            void ReturnRing() {
-                if (m_borrowed_size != 0) {
-                    void *base = nullptr;
-                    svcSetHeapSize(std::addressof(base), __nx_heap_size);
-                    m_borrowed_size = 0;
+            void LogStats() const {
+                if (!mtplog::IsOpen() || m_writes == 0) {
+                    return;
                 }
+                const u64 total_ms = armTicksToNs(armGetSystemTick() - m_start_tick) / 1'000'000ull;
+                const u64 write_ms = armTicksToNs(m_write_ticks) / 1'000'000ull;
+                HAZE_LOG("  file writer: %llu KiB in %llu ms (%llu KiB/s); %u card writes, %llu ms on the card (%llu KiB/s), longest %llu ms; "
+                         "file grown %u times, %llu ms; USB waited %u times for a free slot, %llu ms",
+                         static_cast<unsigned long long>(m_bytes / 1024), static_cast<unsigned long long>(total_ms),
+                         static_cast<unsigned long long>(total_ms != 0 ? m_bytes / 1024 * 1000 / total_ms : 0),
+                         m_writes, static_cast<unsigned long long>(write_ms),
+                         static_cast<unsigned long long>(write_ms != 0 ? m_bytes / 1024 * 1000 / write_ms : 0),
+                         static_cast<unsigned long long>(armTicksToNs(m_max_write_ticks) / 1'000'000ull),
+                         m_grows, static_cast<unsigned long long>(armTicksToNs(m_grow_ticks) / 1'000'000ull),
+                         m_waits, static_cast<unsigned long long>(armTicksToNs(m_wait_ticks) / 1'000'000ull));
             }
-#else
-            u8 *BorrowRing(size_t) { return nullptr; }
-            void ReturnRing() { }
-#endif
 
             static void ThreadEntry(void *arg) {
                 static_cast<OverlappedFileWriter *>(arg)->WriterLoop();
@@ -144,14 +185,19 @@ namespace haze {
                         size += m_slots[next].size;
                         count++;
                     }
+
+                    /* A batch that is still short and could still grow (every handed-over slot is in
+                     * it): wait for more. At most m_max_merge (a quarter of the ring) is held back,
+                     * so USB always has free slots meanwhile. */
+                    if (count < m_max_merge && count == m_pending && first.size == FsBufferSize &&
+                        m_slots[(m_write_index + count - 1) % m_num_slots].size == FsBufferSize &&
+                        m_write_index + count < m_num_slots && !m_stop && !m_draining && R_SUCCEEDED(m_result)) {
+                        condvarWait(std::addressof(m_cond), std::addressof(m_mutex));
+                        continue;
+                    }
                     mutexUnlock(std::addressof(m_mutex));
 
-                    const Result rc = fsFileWrite(m_file, first.offset, first.buffer, size, FsWriteOption_None);
-
-                    if (R_FAILED(rc)) {
-                        HAZE_LOG("  file write of %llu bytes at offset %lld failed: %s", static_cast<unsigned long long>(size),
-                                 static_cast<long long>(first.offset), mtplog::ResultText(rc.GetValue()).text);
-                    }
+                    const Result rc = this->WriteAt(first.offset, first.buffer, size);
 
                     mutexLock(std::addressof(m_mutex));
                     if (R_FAILED(rc)) {
@@ -180,11 +226,14 @@ namespace haze {
             }
         public:
             /* expected_size: bytes the host said it will send; a transfer that fits in one slot
-             * gains nothing from a thread, so it is written in place. */
-            explicit OverlappedFileWriter(FsFile *file, u8 *static_buffer, u64 expected_size)
-                : m_file(file), m_slots(), m_num_slots(1), m_max_merge(1), m_heap_slots(false), m_borrowed_size(0),
-                  m_mutex(), m_cond(), m_fill_index(0), m_write_index(0), m_pending(0), m_stop(false),
-                  m_result(ResultSuccess()), m_thread(), m_threaded(false)
+             * gains nothing from a thread, so it is written in place. grow_ahead: the host gave no
+             * size (expected_size is only an upper guess), so the file is grown in GrowSteps. */
+            explicit OverlappedFileWriter(FsFile *file, u8 *static_buffer, u64 expected_size, bool grow_ahead = false)
+                : m_file(file), m_slots(s_slot_storage), m_num_slots(1), m_max_merge(1), m_heap_slots(false), m_ring(),
+                  m_mutex(), m_cond(), m_fill_index(0), m_write_index(0), m_pending(0), m_stop(false), m_draining(false),
+                  m_result(ResultSuccess()), m_thread(), m_threaded(false), m_grow(grow_ahead), m_allocated(0),
+                  m_start_tick(armGetSystemTick()), m_bytes(0), m_write_ticks(0), m_max_write_ticks(0), m_writes(0),
+                  m_grow_ticks(0), m_grows(0), m_wait_ticks(0), m_waits(0)
             {
                 mutexInit(std::addressof(m_mutex));
                 condvarInit(std::addressof(m_cond));
@@ -195,14 +244,16 @@ namespace haze {
                     return;
                 }
 
-                /* No bigger than the transfer needs, rounded up to the heap granularity. */
-                size_t want = RingMaxSize;
+                /* Up to upload_buffer_mb in config.ini (0: none), and no bigger than the transfer
+                 * needs, rounded up to the heap granularity. */
+                const size_t limit = std::min<size_t>(static_cast<size_t>(settings::Get().upload_buffer_mb) * 1_MB, RingMaxSize);
+                size_t want = limit;
                 while (want > RingMinSize && want / 2 >= expected_size) {
                     want /= 2;
                 }
 
-                if (u8 *ring = this->BorrowRing(want); ring != nullptr) {
-                    m_num_slots = static_cast<int>(m_borrowed_size / FsBufferSize);
+                if (u8 *ring = limit >= RingMinSize ? m_ring.Borrow(want) : nullptr; ring != nullptr) {
+                    m_num_slots = static_cast<int>(m_ring.GetSize() / FsBufferSize);
                     for (int i = 0; i < m_num_slots; i++) {
                         m_slots[i].buffer = ring + i * FsBufferSize;
                     }
@@ -227,7 +278,7 @@ namespace haze {
                 s32 priority = 0x2C;
                 svcGetThreadPriority(std::addressof(priority), CUR_THREAD_HANDLE);
 
-                if (R_SUCCEEDED(threadCreate(std::addressof(m_thread), ThreadEntry, this, nullptr, ThreadStackSize, priority, -2))) {
+                if (R_SUCCEEDED(pluginThreadCreate(std::addressof(m_thread), ThreadEntry, this, nullptr, ThreadStackSize, priority))) {
                     if (R_SUCCEEDED(threadStart(std::addressof(m_thread)))) {
                         m_threaded = true;
                     } else {
@@ -242,8 +293,9 @@ namespace haze {
                     m_num_slots = 1;
                 }
 
-                HAZE_LOG("  file writer: %d slots of %u KiB, heap borrowed %zu KiB, %s", m_num_slots,
-                         static_cast<u32>(FsBufferSize / 1024), m_borrowed_size / 1024, m_threaded ? "threaded" : "serial");
+                HAZE_LOG("  file writer: %d slots of %u KiB, heap borrowed %zu KiB (asked %zu, %zu KiB free before), %s", m_num_slots,
+                         static_cast<u32>(FsBufferSize / 1024), m_ring.GetSize() / 1024, want / 1024, memory::SystemFree() / 1024 + m_ring.GetSize() / 1024,
+                         m_threaded ? "threaded" : "serial");
             }
 
             void ReleaseSlots() {
@@ -256,7 +308,7 @@ namespace haze {
                     }
                     m_heap_slots = false;
                 }
-                this->ReturnRing();
+                m_ring.Return();
             }
 
             ~OverlappedFileWriter() {
@@ -264,6 +316,7 @@ namespace haze {
                  * handed over, then stops. */
                 this->Stop();
                 this->ReleaseSlots();
+                this->LogStats();
             }
 
             OverlappedFileWriter(const OverlappedFileWriter &) = delete;
@@ -278,8 +331,13 @@ namespace haze {
                 }
 
                 mutexLock(std::addressof(m_mutex));
-                while (m_pending == m_num_slots && R_SUCCEEDED(m_result)) {
-                    condvarWait(std::addressof(m_cond), std::addressof(m_mutex));
+                if (m_pending == m_num_slots && R_SUCCEEDED(m_result)) {
+                    const u64 wait_start = armGetSystemTick();
+                    while (m_pending == m_num_slots && R_SUCCEEDED(m_result)) {
+                        condvarWait(std::addressof(m_cond), std::addressof(m_mutex));
+                    }
+                    m_wait_ticks += armGetSystemTick() - wait_start;
+                    m_waits++;
                 }
                 const Result rc = m_result;
                 const int index = m_fill_index;
@@ -295,11 +353,7 @@ namespace haze {
             Result Submit(s64 offset, u32 size) {
                 if (!m_threaded) {
                     R_SUCCEED_IF(size == 0);
-                    const Result rc = fsFileWrite(m_file, offset, m_slots[0].buffer, size, FsWriteOption_None);
-                    if (R_FAILED(rc)) {
-                        HAZE_LOG("  file write of %u bytes at offset %lld failed: %s", size, static_cast<long long>(offset), mtplog::ResultText(rc.GetValue()).text);
-                    }
-                    R_RETURN(rc);
+                    R_RETURN(this->WriteAt(offset, m_slots[0].buffer, size));
                 }
 
                 mutexLock(std::addressof(m_mutex));
@@ -323,6 +377,8 @@ namespace haze {
                 }
 
                 mutexLock(std::addressof(m_mutex));
+                m_draining = true;
+                condvarWakeAll(std::addressof(m_cond));
                 while (m_pending != 0 && R_SUCCEEDED(m_result)) {
                     condvarWait(std::addressof(m_cond), std::addressof(m_mutex));
                 }

@@ -18,6 +18,7 @@
 #include <haze/event_reactor.hpp>
 #include <haze/ptp_object_heap.hpp>
 #include <haze/ptp_responder.hpp>
+#include <plugin_cores.h>
 #include <atomic>
 
 namespace haze {
@@ -97,7 +98,7 @@ namespace haze {
                 ueventCreate(std::addressof(m_cancel_event), true);
 
                 /* Create the delay thread with higher priority than the main thread (which runs at priority 0x2c). */
-                R_TRY(threadCreate(std::addressof(m_thread), ConsoleMainLoop::Run, this, nullptr, 4_KB, 0x2b, svc::IdealCoreUseProcessValue));
+                R_TRY(pluginThreadCreate(std::addressof(m_thread), ConsoleMainLoop::Run, this, nullptr, 4_KB, 0x2b));
 
                 /* Ensure we close the thread on failure. */
                 ON_RESULT_FAILURE { threadClose(std::addressof(m_thread)); };

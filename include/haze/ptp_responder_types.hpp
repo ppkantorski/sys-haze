@@ -73,6 +73,7 @@ namespace haze {
         PtpOperationCode_MtpGetObjectPropValue,
         PtpOperationCode_MtpSetObjectPropValue,
         PtpOperationCode_MtpGetObjPropList,
+        PtpOperationCode_MtpSendObjectPropList,
         PtpOperationCode_AndroidGetPartialObject64,
         PtpOperationCode_AndroidSendPartialObject,
         PtpOperationCode_AndroidTruncateObject,
@@ -193,10 +194,11 @@ namespace haze {
     constexpr s64 DirectoryReadSize = 32;
 
     struct PtpBuffers {
-        char filename_string_buffer[PtpStringMaxLength + 1];
-        char capture_date_string_buffer[PtpStringMaxLength + 1];
-        char modification_date_string_buffer[PtpStringMaxLength + 1];
-        char keywords_string_buffer[PtpStringMaxLength + 1];
+        /* UTF-8: up to 3 bytes per UTF-16 unit of the wire string. */
+        char filename_string_buffer[PtpStringMaxLength * 3 + 1];
+        char capture_date_string_buffer[PtpStringMaxLength * 3 + 1];
+        char modification_date_string_buffer[PtpStringMaxLength * 3 + 1];
+        char keywords_string_buffer[PtpStringMaxLength * 3 + 1];
 
         FsDirectoryEntry file_system_entry_buffer[DirectoryReadSize];
         u8 file_system_data_buffer[FsBufferSize];

@@ -14,8 +14,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 #include <haze.hpp>
+#include <haze/ascii_name.hpp>
+#include <haze/host_metadata.hpp>
 #include <haze/ptp_data_builder.hpp>
 #include <haze/ptp_data_parser.hpp>
+#include <haze/file_read_ahead.hpp>
 #include <haze/overlapped_file_writer.hpp>
 #include <haze/ptp_responder_types.hpp>
 #include <time.h>
@@ -106,10 +109,12 @@ namespace haze {
         /* Close, if we're already open. */
         this->ForceCloseSession();
 
-        /* Re-read the INI config on every session open so that changes made to
-         * sdmc:/config/sys-haze/config.ini take effect the next time Windows
-         * reconnects, without needing to restart the sysmodule. */
+        /* Re-read the INI config on every session open: the custom partitions and the log
+         * switch apply from the next connection. The other settings also apply while a host
+         * stays connected (settings::Refresh, where each is used). */
+        mtplog::Refresh();
         this->LoadCustomPartitions();
+        settings::Load();
 
         /* Initialize the database. */
         m_session_open = true;
@@ -117,6 +122,7 @@ namespace haze {
         this->ClearPendingEvents();
         m_poll_cursor    = 0;
         m_next_poll_tick = armGetSystemTick() + armNsToTicks(PollIntervalNs);
+        notify::OnSessionOpened();
 
         /* Register the SD card storage root. */
         PtpObject *object;
@@ -193,7 +199,7 @@ namespace haze {
 
             storage_info.max_capacity        = total_space;
             storage_info.free_space_in_bytes = free_space;
-            storage_info.storage_description = "!SD Card";
+            storage_info.storage_description = "SD Card";
         } else if (const auto *part = this->FindCustomPartitionById(storage_id); part != nullptr) {
             /* Check existence by attempting to open the directory, using the same
              * path the object database stores (obj->GetName(), which has the
@@ -346,7 +352,7 @@ namespace haze {
             object_info.storage_id    = StorageId_SdmcFs;
             object_info.object_format    = PtpObjectFormatCode_Association;
             object_info.association_type = PtpAssociationType_GenericFolder;
-            object_info.filename         = "!SD Card";
+            object_info.filename         = "SD Card";
         } else if (const auto *part = this->FindCustomPartitionById(object_id); part != nullptr) {
             /* Custom partition root: show the configured display name. */
             object_info.storage_id       = static_cast<StorageId>(part->storage_id);
@@ -443,28 +449,33 @@ namespace haze {
         R_TRY(m_fs.GetFileSize(std::addressof(file), std::addressof(size)));
 
         /* Send the header and file size. */
+        notify::OnTransferActivity(notify::Direction::Send);
+        notify::BeginFile(notify::Direction::Send, obj->GetName(), static_cast<u64>(size));
+        ON_RESULT_FAILURE { notify::CountFailure(); };
         R_TRY(db.AddDataHeader(m_request_header, size));
 
-        /* Begin reading the file, writing data to the builder as we progress. */
+        /* Send the file: the card reads the next part while USB sends this one. */
         s64 offset = 0;
-        while (true) {
-            /* Get the next batch. */
-            u64 bytes_read;
-            R_TRY(m_fs.ReadFile(std::addressof(file), offset, m_buffers->file_system_data_buffer, FsBufferSize, FsReadOption_None, std::addressof(bytes_read)));
+        {
+            FileReadAhead reader(std::addressof(file), m_buffers->file_system_data_buffer, 0, size);
+            while (true) {
+                const u8 *buffer;
+                u32 bytes_read;
+                R_TRY(reader.Next(std::addressof(buffer), std::addressof(bytes_read)));
+                if (bytes_read == 0) {
+                    break;
+                }
 
-            offset += bytes_read;
-
-            /* Write to output. */
-            R_TRY(db.AddBuffer(m_buffers->file_system_data_buffer, bytes_read));
-
-            /* If we read fewer bytes than the batch size, we're done. */
-            if (bytes_read < FsBufferSize) {
-                break;
+                R_TRY(db.AddBuffer(buffer, bytes_read));
+                offset += bytes_read;
+                notify::FileProgress(static_cast<u64>(offset));
             }
         }
 
         /* Flush the data response. */
         R_TRY(db.Commit());
+        notify::CountFile(notify::Direction::Send);
+        notify::CountBytes(notify::Direction::Send, offset);
 
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
@@ -513,6 +524,14 @@ namespace haze {
         HAZE_LOG("  SendObjectInfo: \"%s\", format 0x%04x, size %u, parent 0x%08x", m_buffers->filename_string_buffer,
                   static_cast<u32>(info.object_format), info.object_compressed_size, parent_object);
 
+        R_RETURN(this->CreateSendObject(storage_id, parent_object, info.object_format,
+                                        info.object_compressed_size == 0xFFFFFFFFu ? UINT64_MAX : info.object_compressed_size));
+    }
+
+    /* Makes the object a host is about to send (SendObjectInfo, SendObjectPropList) and answers
+     * with its handle: a folder, or an empty file for SendObject to fill. size: the file's size
+     * (UINT64_MAX: 4 GiB or more, not known). The name is in filename_string_buffer. */
+    Result PtpResponder::CreateSendObject(u32 storage_id, u32 parent_object, PtpObjectFormatCode format, u64 size) {
         /* Rewrite requests for creating in storage directories. */
         if (parent_object == PtpGetObjectHandles_RootParent) {
             parent_object = storage_id;
@@ -539,9 +558,9 @@ namespace haze {
         new_object_info.object_id = obj->GetObjectId();
 
         /* Create the object on the filesystem. */
-        obj->m_is_dir = info.object_format == PtpObjectFormatCode_Association;
+        obj->m_is_dir = format == PtpObjectFormatCode_Association;
         obj->m_size   = 0;
-        if (info.object_format == PtpObjectFormatCode_Association) {
+        if (format == PtpObjectFormatCode_Association) {
             R_TRY(m_fs.CreateDirectory(obj->GetName()));
             m_send_object_id = 0;
         } else {
@@ -550,13 +569,62 @@ namespace haze {
              * archive bit set, so it can be larger than FAT32 allows. fs reads and writes it as
              * one file, as the system does for its own large files. Smaller files stay plain
              * files (a concatenation file is a folder to a PC reading the SD card). */
-            const bool big = info.object_compressed_size == 0xFFFFFFFFu;
-            R_TRY(m_fs.CreateFile(obj->GetName(), 0, big ? FsCreateOption_BigFile : 0));
-            m_send_object_id = new_object_info.object_id;
+            const bool big = size >= 0xFFFFFFFFu;
+            notify::ExpectFileSize(size);   /* (the progress notification's) */
+
+            /* Desktop metadata (.DS_Store, ._name, ...): received as any file, so the host's
+             * copy goes through, and deleted again shortly after (DeleteDiscarded). Only a new
+             * file: one that was already on the card is left as it is. */
+            bool discard = false;
+            settings::Refresh();   /* (the overlay's switch, and the upload buffer for SendObject) */
+            if (settings::Get().skip_host_metadata && !big && IsHostMetadataName(obj->GetName())) {
+                FsDirEntryType existing;
+                discard = R_FAILED(m_fs.GetEntryType(obj->GetName(), std::addressof(existing)));
+            }
+
+            Result create_rc = m_fs.CreateFile(obj->GetName(), 0, big ? FsCreateOption_BigFile : 0);
+            HAZE_LOG("  CreateFile(\"%s\", big=%d) -> 0x%x", obj->GetName(), big ? 1 : 0, create_rc.GetValue());
+
+            /* fs refuses to create a concatenation file whose name has non-ASCII characters
+             * (e.g. an en dash) with "path not found", though the same name works as a plain
+             * file. Retry with the name folded to plain ASCII (see haze/ascii_name.hpp). */
+            if (R_FAILED(create_rc) && big) {
+                char * const name = m_buffers->filename_string_buffer;   /* already copied into obj */
+
+                if (MakeAsciiSafeName(name)) {
+                    /* Swap in an object with the cleaned name (made first, so a failure leaves the old one for cleanup). */
+                    PtpObject *alt;
+                    R_TRY(m_object_database.CreateOrFindObject(parentobj->GetName(), name, parentobj->GetObjectId(), std::addressof(alt)));
+                    m_object_database.DeleteObject(obj);
+                    obj = alt;
+                    obj->m_is_dir = false;
+                    obj->m_size   = 0;
+                    m_object_database.RegisterObject(obj);
+                    new_object_info.object_id = obj->GetObjectId();
+
+                    create_rc = m_fs.CreateFile(obj->GetName(), 0, FsCreateOption_BigFile);
+                    HAZE_LOG("  CreateFile retry with ASCII name (\"%s\", big=1) -> 0x%x", obj->GetName(), create_rc.GetValue());
+                }
+            }
+            R_TRY(create_rc);
+            m_send_object_id   = new_object_info.object_id;
+            m_send_object_size = size;
+
+            /* The file's data follows (SendObject, or SendPartialObject from phones). */
+            notify::OnTransferActivity(notify::Direction::Receive);
+            if (discard) {
+                this->MarkForDiscard(new_object_info.object_id);   /* (not counted as a file received) */
+                HAZE_LOG("  \"%s\": desktop metadata, removed again once the host is done with it", obj->GetName());
+            } else {
+                notify::CountFile(notify::Direction::Receive);
+            }
         }
 
+        /* (a deletion of the same path just before: an overwrite, not shown) */
+        notify::OnCreated(obj->GetName());
+
         HAZE_LOG("  created object 0x%08x: %s, \"%s\"", new_object_info.object_id,
-                 obj->m_is_dir ? "folder" : (info.object_compressed_size == 0xFFFFFFFFu ? "file of 4 GiB or more" : "file"), obj->GetName());
+                 obj->m_is_dir ? "folder" : (size >= 0xFFFFFFFFu ? "file of 4 GiB or more" : "file"), obj->GetName());
 
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok, new_object_info));
@@ -564,7 +632,7 @@ namespace haze {
 
     Result PtpResponder::SendObject(PtpDataParser &rdp) {
         /* Reset SendObject object ID on exit. */
-        ON_SCOPE_EXIT { m_send_object_id = 0; };
+        ON_SCOPE_EXIT { m_send_object_id = 0; m_send_object_size = UINT64_MAX; };
 
         R_TRY(rdp.Finalize());
 
@@ -576,7 +644,15 @@ namespace haze {
         R_UNLESS(data_header.type == PtpUsbBulkContainerType_Data,  haze::ResultUnknownRequestType());
         R_UNLESS(data_header.code == m_request_header.code,         haze::ResultOperationNotSupported());
         R_UNLESS(data_header.trans_id == m_request_header.trans_id, haze::ResultOperationNotSupported());
-        dp.SetContainerLength(data_header.length);
+
+        /* 4 GiB or more: the container's 32-bit length can't hold it. Hosts put 0xFFFFFFFF
+         * there, or another value (Windows: 11, log 2026-12-20), so with a size given in 64 bits
+         * (SendObjectPropList) that size decides, and the data is read to a short transfer. */
+        const u64 announced = m_send_object_size;
+        const bool big = announced != UINT64_MAX ? announced + sizeof(PtpUsbBulkContainer) >= 0xFFFFFFFFull
+                                                 : data_header.length == 0xFFFFFFFFu;
+        const u32 container_length = big ? 0xFFFFFFFFu : data_header.length;
+        dp.SetContainerLength(container_length);
 
         /* Check if we know about the object. If we don't, it's an error. */
         auto * const obj = m_object_database.GetObjectById(m_send_object_id);
@@ -591,18 +667,33 @@ namespace haze {
 
         /* Truncate the file after locking for write. */
         s64 offset = 0;
-        ON_RESULT_FAILURE { HAZE_LOG("  SendObject to \"%s\" stopped after %lld bytes", obj->GetName(), static_cast<long long>(offset)); };
+        notify::OnTransferActivity(notify::Direction::Receive);
+        /* Its size: the container's data; 4 GiB or more, the 64-bit size if the host gave one */
+        notify::BeginFile(notify::Direction::Receive, obj->GetName(),
+                          big ? announced
+                          : container_length > sizeof(PtpUsbBulkContainer) ? container_length - sizeof(PtpUsbBulkContainer) : 0);
+        ON_RESULT_FAILURE {
+            HAZE_LOG("  SendObject to \"%s\" stopped after %lld bytes", obj->GetName(), static_cast<long long>(offset));
+            /* Not left at a grown-ahead size: what arrived (best effort). */
+            static_cast<void>(m_fs.SetFileSize(std::addressof(file), offset));
+            notify::CountBytes(notify::Direction::Receive, offset);
+            notify::CountFailure();
+        };
         R_TRY(m_fs.SetFileSize(std::addressof(file), 0));
 
-        /* Expand to the needed size. */
-        if (data_header.length > sizeof(PtpUsbBulkContainer)) {
-            R_TRY(m_fs.SetFileSize(std::addressof(file), data_header.length - sizeof(PtpUsbBulkContainer)));
+        /* Expand to the needed size (4 GiB or more: grown ahead of the data instead). */
+        if (!big && container_length > sizeof(PtpUsbBulkContainer)) {
+            R_TRY(m_fs.SetFileSize(std::addressof(file), container_length - sizeof(PtpUsbBulkContainer)));
         }
 
         /* Begin writing to the filesystem: USB receives into one slot while the card writes the last. */
         {
-            const u64 expected = data_header.length > sizeof(PtpUsbBulkContainer) ? data_header.length - sizeof(PtpUsbBulkContainer) : 0;
-            OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, expected);
+            /* 4 GiB or more: the size if given, else at least 4 GiB; the file grows ahead of the
+             * data. (A wrong length here left the writer serial: one 0.5 MiB card write per
+             * USB transfer, ~25 MB/s.) */
+            const u64 expected = big ? (announced != UINT64_MAX ? announced : 0xFFFFFFFFull - sizeof(PtpUsbBulkContainer))
+                               : container_length > sizeof(PtpUsbBulkContainer) ? container_length - sizeof(PtpUsbBulkContainer) : 0;
+            OverlappedFileWriter writer(std::addressof(file), m_buffers->file_system_data_buffer, expected, big);
 
             while (true) {
                 /* Read as many bytes as we can. */
@@ -616,6 +707,7 @@ namespace haze {
                 R_TRY(writer.Submit(offset, bytes_received));
 
                 offset += bytes_received;
+                notify::FileProgress(static_cast<u64>(offset));
 
                 /* If we received fewer bytes than the batch size, we're done. */
                 if (haze::ResultEndOfTransmission::Includes(read_res)) {
@@ -633,6 +725,9 @@ namespace haze {
         /* Truncate the file to the received size. */
         R_TRY(m_fs.SetFileSize(std::addressof(file), offset));
         obj->m_size = offset;
+        if (!this->TouchDiscard(obj->GetObjectId())) {
+            notify::CountBytes(notify::Direction::Receive, offset);
+        }
 
         /* Write the success response. */
         R_RETURN(this->WriteResponse(PtpResponseCode_Ok));
@@ -661,6 +756,7 @@ namespace haze {
         } else {
             R_TRY(m_fs.DeleteFile(obj->GetName()));
         }
+        notify::OnDeleted(obj->GetName(), entry_type == FsDirEntryType_Dir);
 
         /* Remove the object, and anything known beneath it, from the database. */
         m_object_database.DeleteObjectTree(obj);

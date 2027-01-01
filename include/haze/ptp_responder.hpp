@@ -34,6 +34,11 @@ namespace haze {
             };
             static constexpr size_t MaxPendingEvents      = 64;
             static constexpr s64    PollIntervalNs        = 1'000'000'000;
+            /* The SD card is polled only once the host has sent no command for this long. Between
+             * the files of a copy the host is only briefly quiet, and a poll there (re-reading up to
+             * MaxDirectoriesPerPoll folders from the card while it is writing) held up the next
+             * file: the copy's speed fell to a few MB/s once a second. */
+            static constexpr s64    HostQuietNs           = 2'000'000'000;
             static constexpr size_t MaxDirectoriesPerPoll = 32;
             static constexpr size_t SweepBatchSize        = 32;
 
@@ -44,6 +49,19 @@ namespace haze {
             bool m_event_in_flight;
             u64 m_next_poll_tick;
             u32 m_poll_cursor;
+
+            /* Desktop metadata files received this session (see haze/host_metadata.hpp), deleted
+             * once the host has left them alone for DiscardDelayNs: after it, a host that reads the
+             * object back after sending it (libmtp does) still finds it. Only files that did not
+             * exist before the host sent them. */
+            struct PendingDiscard {
+                u32 object_id;
+                u64 tick;
+            };
+            static constexpr size_t MaxPendingDiscards = 32;
+            static constexpr s64    DiscardDelayNs     = 2'000'000'000;
+            PendingDiscard m_pending_discards[MaxPendingDiscards];
+            size_t m_pending_discard_count;
         private:
             AsyncUsbServer m_usb_server;
             FileSystemProxy m_fs;
@@ -51,6 +69,9 @@ namespace haze {
             PtpObjectHeap *m_object_heap;
             PtpBuffers* m_buffers;
             u32 m_send_object_id;
+            /* The size the host gave for it (SendObjectInfo, or SendObjectPropList in 64 bits);
+             * UINT64_MAX: not known */
+            u64 m_send_object_size;
             bool m_session_open;
 
             PtpObjectDatabase m_object_database;
@@ -65,7 +86,7 @@ namespace haze {
             CustomPartition m_custom_partitions[MaxCustomPartitions];
             size_t m_custom_partition_count;
         public:
-            constexpr explicit PtpResponder() : m_pending_events(), m_pending_event_head(), m_pending_event_count(), m_event_urb_id(), m_event_in_flight(), m_next_poll_tick(), m_poll_cursor(), m_usb_server(), m_fs(), m_request_header(), m_object_heap(), m_buffers(), m_send_object_id(), m_session_open(), m_object_database(), m_custom_partitions(), m_custom_partition_count(0) { /* ... */ }
+            constexpr explicit PtpResponder() : m_pending_events(), m_pending_event_head(), m_pending_event_count(), m_event_urb_id(), m_event_in_flight(), m_next_poll_tick(), m_poll_cursor(), m_pending_discards(), m_pending_discard_count(), m_usb_server(), m_fs(), m_request_header(), m_object_heap(), m_buffers(), m_send_object_id(), m_send_object_size(UINT64_MAX), m_session_open(), m_object_database(), m_custom_partitions(), m_custom_partition_count(0) { /* ... */ }
 
             Result Initialize(EventReactor *reactor, PtpObjectHeap *object_heap);
             void Finalize();
@@ -96,6 +117,9 @@ namespace haze {
             void PollForChanges();
             void PollDirectory(u32 dir_id);
             void UpdateObjectSize(PtpObject *obj, FsFile *file);
+            void MarkForDiscard(u32 object_id);
+            bool TouchDiscard(u32 object_id);
+            void DeleteDiscarded(bool all);
         private:
             /* Request handling. */
             Result HandleRequest();
@@ -123,6 +147,7 @@ namespace haze {
             Result GetObject(PtpDataParser &dp);
             Result SendObjectInfo(PtpDataParser &dp);
             Result SendObject(PtpDataParser &dp);
+            Result CreateSendObject(u32 storage_id, u32 parent_object, PtpObjectFormatCode format, u64 size);
             Result DeleteObject(PtpDataParser &dp);
 
             /* Android operations. */
@@ -138,6 +163,7 @@ namespace haze {
             Result GetObjectPropValue(PtpDataParser &dp);
             Result SetObjectPropValue(PtpDataParser &dp);
             Result GetObjectPropList(PtpDataParser &dp);
+            Result SendObjectPropList(PtpDataParser &dp);
     };
 
 }

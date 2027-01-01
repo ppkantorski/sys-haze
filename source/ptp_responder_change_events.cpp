@@ -15,6 +15,8 @@
  */
 #include <haze.hpp>
 #include <haze/ptp_responder_types.hpp>
+#include <haze/host_metadata.hpp>
+#include <cstring>
 
 /*
  * Change notification.
@@ -112,7 +114,70 @@ namespace haze {
         /* Retry delivery in case a previous post failed. */
         this->SendNextEvent();
 
+        this->DeleteDiscarded(false);
         this->PollForChanges();
+
+        /* A batch of transfers ends once the host has been quiet for a while. */
+        notify::Poll();
+    }
+
+    void PtpResponder::MarkForDiscard(u32 object_id) {
+        /* Full: the oldest go now (the host has moved on from them), then the oldest is no
+         * longer tracked if it still could not go (its file stays). */
+        if (m_pending_discard_count == MaxPendingDiscards) {
+            for (size_t i = 0; i < m_pending_discard_count; i++) {
+                m_pending_discards[i].tick = 0;
+            }
+            this->DeleteDiscarded(false);
+            if (m_pending_discard_count == MaxPendingDiscards) {
+                std::memmove(m_pending_discards, m_pending_discards + 1, sizeof(PendingDiscard) * (MaxPendingDiscards - 1));
+                m_pending_discard_count--;
+            }
+        }
+        m_pending_discards[m_pending_discard_count++] = { object_id, armGetSystemTick() };
+    }
+
+    bool PtpResponder::TouchDiscard(u32 object_id) {
+        for (size_t i = 0; i < m_pending_discard_count; i++) {
+            if (m_pending_discards[i].object_id == object_id) {
+                m_pending_discards[i].tick = armGetSystemTick();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void PtpResponder::DeleteDiscarded(bool all) {
+        const u64 now = armGetSystemTick();
+        size_t kept = 0;
+        for (size_t i = 0; i < m_pending_discard_count; i++) {
+            const PendingDiscard d = m_pending_discards[i];
+            const bool due = all || d.tick == 0 || static_cast<s64>(armTicksToNs(now - d.tick)) >= DiscardDelayNs;
+            /* Not yet, or no room to tell the host: next time */
+            if (!due || (!all && m_pending_event_count == MaxPendingEvents)) {
+                m_pending_discards[kept++] = d;
+                continue;
+            }
+
+            /* Still the file it sent (deleted, renamed or replaced by a folder since: left alone) */
+            auto * const obj = m_object_database.GetObjectById(d.object_id);
+            if (obj == nullptr || obj->m_is_dir || !IsHostMetadataName(obj->GetName())) {
+                continue;
+            }
+            FsDirEntryType type;
+            if (R_FAILED(m_fs.GetEntryType(obj->GetName(), std::addressof(type))) || type != FsDirEntryType_File) {
+                continue;
+            }
+            if (R_FAILED(m_fs.DeleteFile(obj->GetName()))) {
+                continue;
+            }
+            HAZE_LOG("  removed desktop metadata \"%s\"", obj->GetName());
+            if (!all) {
+                this->QueueEvent(PtpEventCode_ObjectRemoved, d.object_id);
+            }
+            m_object_database.DeleteObject(obj);
+        }
+        m_pending_discard_count = kept;
     }
 
     void PtpResponder::PollForChanges() {
