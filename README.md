@@ -1,6 +1,6 @@
 # ☆ sys-haze (HOS 16.0.0+)
 
-[![platform](https://img.shields.io/badge/platform-Switch-898c8c?logo=C++.svg)](https://gbatemp.net/forums/nintendo-switch.283/?prefix_id=44)
+[![platform](https://img.shields.io/badge/platform-Switch%201%20%7C%202-898c8c?logo=C++.svg)](https://gbatemp.net/forums/nintendo-switch.283/?prefix_id=44)
 [![language](https://img.shields.io/badge/language-C++-ba1632?logo=C++.svg)](https://github.com/topics/cpp)
 [![GPLv2 License](https://img.shields.io/badge/license-GPLv2-189c11.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
 [![Latest Version](https://img.shields.io/github/v/release/ppkantorski/sys-haze?label=latest&color=blue)](https://github.com/ppkantorski/sys-haze/releases/latest)
@@ -152,11 +152,11 @@ If a transfer fails, sys-haze can record what happened. Turn on **Transfer Log**
 ### 1. Clone
 
 ```sh
-git clone https://github.com/ppkantorski/sys-haze.git
+git clone --recursive https://github.com/ppkantorski/sys-haze.git
 cd sys-haze
 ```
 
-The Atmosphere-libs headers that Haze uses are included in `lib/Atmosphere-libs/libvapours/include`, so there is no submodule to fetch.
+`--recursive` also fetches the two submodules: `lib/Atmosphere-libs` (the headers that Haze uses) and `overlay/lib/libultrahand`. In a clone made without it, run `git submodule update --init --recursive`.
 
 ### 2. Build
 
@@ -166,7 +166,7 @@ make          # Switch 1 (same as make nx)
 make ounce    # Switch 2
 ```
 
-The Makefile uses all available CPU cores. The output is `sys-haze.nsp` (Switch 1) or `sys-haze.nso` (Switch 2) and `overlay/sys-haze-overlay.ovl`, placed in `out/` with the SD card folder layout. The overlay is a libultrahand project of its own (`overlay/`, with its copy of libultrahand in `overlay/lib/libultrahand`) and takes its version from this Makefile's `APP_VERSION`. Build one console at a time, since both write the same file names.
+The Makefile uses all available CPU cores. The output is `sys-haze.nsp` (Switch 1) or `sys-haze.nso` (Switch 2) and `overlay/sys-haze-overlay.ovl`, placed in `out/` with the SD card folder layout. The overlay is a libultrahand project of its own (`overlay/`, with libultrahand in `overlay/lib/libultrahand`) and takes its version from this Makefile's `APP_VERSION`. Build one console at a time, since both write the same file names.
 
 `make clean` cleans both. `make nx clean` or `make ounce clean` cleans just that one.
 

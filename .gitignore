@@ -1,0 +1,13 @@
+.DS_Store
+build/
+build_switch2/
+out/
+*.elf
+*.lst
+*.map
+*.nacp
+*.npdm
+*.nso
+*.nsp
+*.ovl
+*.zip

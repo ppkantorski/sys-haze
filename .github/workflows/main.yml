@@ -11,7 +11,7 @@ jobs:
     container: devkitpro/devkita64:latest
 
     steps:
-      - name: Checkout sysHaze
+      - name: Checkout sys-haze
         uses: actions/checkout@v7
         with:
           submodules: recursive
@@ -26,20 +26,12 @@ jobs:
           make -C /tmp/libnx -j"$(nproc)"
           make -C /tmp/libnx install
 
-      - name: Build sysHaze
-        # TARGET pinned so the output is sysHaze.nsp even if the repo folder is named differently (e.g. a fork).
-        run: make -j"$(nproc)" TARGET=sysHaze
-
-      - name: Package for SD card
-        run: |
-          TID=0000000000000123
-          mkdir -p out/atmosphere/contents/$TID/flags
-          cp sysHaze.nsp out/atmosphere/contents/$TID/exefs.nsp
-          cp toolbox.json out/atmosphere/contents/$TID/toolbox.json
-          touch out/atmosphere/contents/$TID/flags/boot2.flag
+      - name: Build sys-haze
+        # The Switch 1 sysmodule, laid out in out/ for the SD card.
+        run: make nx
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: sysHaze
+          name: sys-haze
           path: out/
