@@ -50,6 +50,7 @@ It is based on [Haze](https://github.com/Atmosphere-NX/Atmosphere/tree/master/tr
 2. Restart. kaiHEN starts it at boot, after HEN. `sdmc:/kaihen/plugin-status.txt` says whether it is running.
 3. Plug in the USB cable. The storage shows up as "Nintendo Switch 2".
 
+> **Note:** sys-haze requires [kaiHEN](https://github.com/ouncebrew/kaihen) v1.0.0 or newer.
 ---
 
 ## Settings
